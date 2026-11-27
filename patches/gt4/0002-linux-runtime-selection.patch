@@ -1,0 +1,437 @@
+diff --git a/cmake/IopAlarmRuntime.cmake b/cmake/IopAlarmRuntime.cmake
+new file mode 100644
+index 0000000..1bf66b0
+--- /dev/null
++++ b/cmake/IopAlarmRuntime.cmake
+@@ -0,0 +1,53 @@
++# Select the optional PR #250 IOP alarm capsule on both native build paths.
++# These hashes are the frozen donor and its exact prepare_iop_alarm.py derivation.
++set(GT4_IOP_ALARM_RUNTIME_SOURCE "" CACHE PATH "Verified IOP alarm capsule: derived libs.cpp and runtime.json")
++
++function(gt4_select_iop_alarm runtime_list donor)
++    if(NOT GT4_IOP_ALARM_RUNTIME_SOURCE)
++        return()
++    endif()
++    get_filename_component(capsule "${GT4_IOP_ALARM_RUNTIME_SOURCE}" ABSOLUTE)
++    get_filename_component(original "${donor}/runtime/src/iop/libs.cpp" REALPATH)
++    if(NOT EXISTS "${original}" OR NOT EXISTS "${capsule}/libs.cpp" OR NOT EXISTS "${capsule}/runtime.json")
++        message(FATAL_ERROR "The IOP alarm capsule needs the pinned donor, libs.cpp and runtime.json")
++    endif()
++    set(donor_pin "768d67abea4d1bc2ee61d0da12e2198e9dcc1f617a553631aaf4bafebe7b40ff")
++    set(derived_pin "a77db37016adc36d374ec761cf195c8e76fee7d02e16fd73b70c3f8433a1a355")
++    file(SHA256 "${original}" donor_actual)
++    if(NOT donor_actual STREQUAL donor_pin)
++        message(FATAL_ERROR "IOP alarm donor libs.cpp differs from the pinned version")
++    endif()
++    file(READ "${capsule}/runtime.json" receipt)
++    string(JSON schema GET "${receipt}" schema_version)
++    string(JSON donor_source GET "${receipt}" donor_source)
++    string(JSON donor_hash GET "${receipt}" donor_sha256)
++    string(JSON derived_hash GET "${receipt}" libs_sha256)
++    if(NOT schema STREQUAL "1" OR NOT donor_source STREQUAL "runtime/src/iop/libs.cpp" OR
++       NOT donor_hash STREQUAL donor_pin OR NOT derived_hash STREQUAL derived_pin)
++        message(FATAL_ERROR "IOP alarm runtime.json does not describe the qualified PR #250 derivation")
++    endif()
++    file(SHA256 "${capsule}/libs.cpp" derived_actual)
++    if(NOT derived_actual STREQUAL derived_pin)
++        message(FATAL_ERROR "IOP alarm libs.cpp differs from the qualified PR #250 derivation")
++    endif()
++
++    set(selected_sources)
++    set(original_count 0)
++    foreach(source IN LISTS ${runtime_list})
++        get_filename_component(canonical "${source}" REALPATH)
++        if(canonical STREQUAL original)
++            math(EXPR original_count "${original_count} + 1")
++        else()
++            list(APPEND selected_sources "${source}")
++        endif()
++    endforeach()
++    if(NOT original_count EQUAL 1)
++        message(FATAL_ERROR "IOP alarm replacement requires exactly one original iop/libs.cpp; found ${original_count}")
++    endif()
++    list(APPEND selected_sources "${capsule}/libs.cpp")
++    set(${runtime_list} "${selected_sources}" PARENT_SCOPE)
++    set_source_files_properties("${capsule}/libs.cpp" PROPERTIES INCLUDE_DIRECTORIES "${donor}/runtime/src/iop")
++    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
++        "${original}" "${capsule}/libs.cpp" "${capsule}/runtime.json")
++    message(STATUS "IOP alarm fix: ${capsule}/libs.cpp (sha256 ${derived_actual})")
++endfunction()
+diff --git a/cmake/LinuxHost.cmake b/cmake/LinuxHost.cmake
+index 317a768..a01353d 100644
+--- a/cmake/LinuxHost.cmake
++++ b/cmake/LinuxHost.cmake
+@@ -333,6 +333,10 @@ set(GT4_DONOR "" CACHE PATH "Verified ps2-web-recomp checkout (private/reference
+ set(GT4_LINUX_PRODUCER "" CACHE PATH "Linux candidate EE producer directory holding linux-library.json")
+ set(GT4_LINUX_PORT_DIR "" CACHE PATH "Native Vulkan port derived by scripts/prepare_external_vulkan.py")
+ set(GT4_LINUX_SHADER_DIR "" CACHE PATH "SPIR-V shaders built by tools/wgsl_spirv from the donor gs.wgsl")
++include("${CMAKE_SOURCE_DIR}/cmake/IopAlarmRuntime.cmake")
++if(GT4_IOP_ALARM_RUNTIME_SOURCE AND NOT GT4_DONOR)
++    message(FATAL_ERROR "GT4_IOP_ALARM_RUNTIME_SOURCE needs GT4_DONOR")
++endif()
+ if((GT4_LINUX_PRODUCER OR GT4_LINUX_PORT_DIR OR GT4_LINUX_SHADER_DIR) AND NOT GT4_DONOR)
+     message(FATAL_ERROR "The optional Linux runtime targets need GT4_DONOR")
+ endif()
+@@ -347,6 +351,8 @@ if(GT4_DONOR)
+                             iop/io iop/cdvd iop/sif iop/cdvdfsv)
+         list(APPEND gt4_donor_runtime "${GT4_DONOR}/runtime/src/${source}.cpp")
+     endforeach()
++    # Replace before either headless or Vulkan runtime captures the source list.
++    gt4_select_iop_alarm(gt4_donor_runtime "${GT4_DONOR}")
+ endif()
+ 
+ if(GT4_DONOR)
+diff --git a/native/CMakeLists.txt b/native/CMakeLists.txt
+index de49e0a..68bcda5 100644
+--- a/native/CMakeLists.txt
++++ b/native/CMakeLists.txt
+@@ -308,25 +308,8 @@ endif()
+ # iop/libs.cpp with the derived source whose CancelAlarm erases matched alarms and whose fire_alarm erases inactive
+ # entries, so the LGDEV wheel driver's 8 ms poll no longer leaks a growing alarm map that slows the IOP. The manifest
+ # pins the derived file's SHA-256.
+-set(GT4_IOP_ALARM_RUNTIME_SOURCE "" CACHE PATH "Verified IOP alarm capsule: derived libs.cpp and runtime.json")
+-if(GT4_IOP_ALARM_RUNTIME_SOURCE)
+-    get_filename_component(iop_alarm_capsule "${GT4_IOP_ALARM_RUNTIME_SOURCE}" ABSOLUTE)
+-    if(NOT EXISTS "${iop_alarm_capsule}/libs.cpp" OR NOT EXISTS "${iop_alarm_capsule}/runtime.json")
+-        message(FATAL_ERROR "The IOP alarm capsule needs libs.cpp and runtime.json")
+-    endif()
+-    file(READ "${iop_alarm_capsule}/runtime.json" iop_alarm_manifest)
+-    string(JSON iop_alarm_expected GET "${iop_alarm_manifest}" libs_sha256)
+-    file(SHA256 "${iop_alarm_capsule}/libs.cpp" iop_alarm_actual)
+-    if(NOT iop_alarm_actual STREQUAL iop_alarm_expected)
+-        message(FATAL_ERROR "IOP alarm libs.cpp differs from its runtime.json pin")
+-    endif()
+-    list(FILTER RUNTIME_FILES EXCLUDE REGEX "/iop/libs\\.cpp$")
+-    list(APPEND RUNTIME_FILES "${iop_alarm_capsule}/libs.cpp")
+-    # The derived file includes the donor's iop headers by name (kernel.hpp, hw.hpp, io.hpp, sio2.hpp, spu2.hpp).
+-    set_source_files_properties("${iop_alarm_capsule}/libs.cpp" PROPERTIES
+-        INCLUDE_DIRECTORIES "${DONOR}/runtime/src/iop")
+-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${iop_alarm_capsule}/libs.cpp")
+-endif()
++include("${GT4_ROOT}/cmake/IopAlarmRuntime.cmake")
++gt4_select_iop_alarm(RUNTIME_FILES "${DONOR}")
+ # TASK-017 (slice205 v1, slice206 v2): license demo guard capsule (scripts/prepare_license_guard.py). Replaces the donor
+ # dispatch.cpp (guard at both license loaders' demo-input calls, native/license_guard.*), kernel.cpp (halt
+ # dump, off unless GT4_HALT_DUMP=1) and iop/cdvdfsv.cpp (FSV read trace, off unless GT4_FSV_TRACE=1). Every derived
+diff --git a/tests/python/test_iop_alarm_behavior.py b/tests/python/test_iop_alarm_behavior.py
+new file mode 100644
+index 0000000..27dfaa9
+--- /dev/null
++++ b/tests/python/test_iop_alarm_behavior.py
+@@ -0,0 +1,200 @@
++"""Exercise the pinned donor's real alarm functions before and after the overlay.
++
++Only CPU argument access, clock, job scheduling and guest callbacks are stubbed.
++Donor function bodies are extracted at test time and stay in a temporary folder.
++These host checks do not replace an in-game wheel or Force Feedback run.
++"""
++
++import importlib.util
++import os
++from pathlib import Path
++import shutil
++import subprocess
++import tempfile
++import unittest
++
++ROOT = Path(__file__).resolve().parents[2]
++spec = importlib.util.spec_from_file_location('prepare_iop_alarm', ROOT / 'scripts/prepare_iop_alarm.py')
++alarm = importlib.util.module_from_spec(spec)
++spec.loader.exec_module(alarm)
++REAL_DONOR = ROOT / 'private/references/ps2-web-recomp' / alarm.DONOR_LIBS
++
++
++def between(source, start, end):
++    if source.count(start) != 1:
++        raise ValueError(f"Expected exactly one source anchor: {start!r}")
++    first = source.index(start)
++    return source[first:source.index(end, first)]
++
++
++def extract(source):
++    alarm = between(source, "struct Alarm {\n", "\nstd::map<int, Sema>")
++    alarm = alarm[:alarm.index("};") + 2]
++    globals_ = between(source, "std::map<std::uint64_t, Alarm> g_alarms;\n", "int g_next_object")
++    fire = between(source, "void fire_alarm(std::uint64_t key) {\n", "void write_clock(")
++    bindings = between(source, "    auto set_alarm = [](Cpu &c) {\n", '    def("thbase", 39,')
++    return alarm, globals_, fire, bindings
++
++
++HEADER = r'''
++#include <algorithm>
++#include <cstdint>
++#include <cstdlib>
++#include <functional>
++#include <iostream>
++#include <map>
++#include <string>
++#include <utility>
++#define CHECK(x) do { if (!(x)) { std::cerr << __LINE__ << ": " << #x << "\n"; std::exit(1); } } while (0)
++struct Cpu { std::uint32_t r[32]{}; };
++struct Job { std::uint32_t kind = 0, a = 0, b = 0, c = 0, d = 0; };
++constexpr std::uint32_t kJobAlarm = 2;
++'''
++
++DEPENDENCIES = r'''
++std::uint64_t clock_now = 0;
++std::map<std::uint32_t, std::uint64_t> clocks;
++std::multimap<std::uint64_t, Job> jobs;
++std::map<std::uint32_t, std::function<void(Cpu&)>> hle;
++std::map<std::uint32_t, std::function<std::uint32_t(std::uint32_t)>> guests;
++std::uint32_t arg(const Cpu &c, int index) { CHECK(index >= 0 && index < 4); return c.r[4 + index]; }
++std::uint64_t read_clock(std::uint32_t address) { return clocks.at(address); }
++std::uint64_t now() { return clock_now; }
++void schedule(std::uint64_t at, const Job &job) { jobs.emplace(at, job); }
++std::uint32_t call_guest(std::uint32_t handler, std::uint32_t argument) { return guests.at(handler)(argument); }
++void def(const char *library, std::uint32_t index, const char *, std::function<void(Cpu&)> body) {
++    CHECK(std::string(library) == "thbase"); hle[index] = std::move(body);
++}
++'''
++
++TESTS = r'''
++void reset() { g_alarms.clear(); g_next_alarm = 1; clock_now = 0; clocks.clear(); jobs.clear(); guests.clear(); }
++void invoke(std::uint32_t index, std::uint32_t a, std::uint32_t b, std::uint32_t c = 0) {
++    Cpu cpu; cpu.r[2] = 0xdeadbeef; cpu.r[4] = a; cpu.r[5] = b; cpu.r[6] = c;
++    hle.at(index)(cpu); CHECK(cpu.r[2] == 0);
++}
++void arm(std::uint32_t handler, std::uint32_t argument, std::uint64_t delay, bool interrupt = false) {
++    clocks[0x1000] = delay; invoke(interrupt ? 36 : 35, 0x1000, handler, argument);
++}
++void cancel(std::uint32_t handler, std::uint32_t argument, bool interrupt = false) {
++    invoke(interrupt ? 38 : 37, handler, argument);
++}
++void run_next() {
++    CHECK(!jobs.empty()); const auto entry = *jobs.begin(); jobs.erase(jobs.begin());
++    clock_now = entry.first; CHECK(entry.second.kind == kJobAlarm);
++    fire_alarm(entry.second.a | (std::uint64_t(entry.second.b) << 32));
++}
++void drain() { unsigned count = 0; while (!jobs.empty()) { CHECK(++count < 100000); run_next(); } }
++
++void test_repeated_cancel_rearm() {
++    reset(); const unsigned cycles = EXPECT_FIXED ? 40000 : 2000;
++    for (unsigned i = 0; i < cycles; ++i) {
++        arm(10, 17, 8, i % 2); cancel(10, 17, i % 2); run_next();
++        if (EXPECT_FIXED) CHECK(g_alarms.empty());
++    }
++    if (!EXPECT_FIXED) CHECK(g_alarms.size() == cycles);
++    std::cout << "cancel/rearm cycles=" << cycles << " retained=" << g_alarms.size() << "\n";
++}
++void test_missing_inactive_and_duplicate_timer() {
++    reset(); unsigned calls = 0;
++    guests[10] = [&](std::uint32_t argument) { CHECK(argument == 7); ++calls; CHECK(g_alarms.empty()); return 0; };
++    fire_alarm(999); CHECK(calls == 0);
++    g_alarms[123] = Alarm{10, 7, false}; fire_alarm(123); CHECK(g_alarms.empty()); CHECK(calls == 0);
++    arm(10, 7, 8); const auto key = g_alarms.begin()->first;
++    fire_alarm(key); fire_alarm(key); CHECK(calls == 1); CHECK(g_alarms.empty());
++    drain(); CHECK(calls == 1); CHECK(g_alarms.empty());
++}
++void test_callback_rearms_from_returned_delay() {
++    reset(); unsigned calls = 0;
++    guests[10] = [&](std::uint32_t argument) { CHECK(argument == 7); CHECK(g_alarms.empty()); return ++calls < 4 ? 8 : 0; };
++    arm(10, 7, 8); drain(); CHECK(calls == 4); CHECK(g_alarms.empty()); CHECK(clock_now == 32);
++}
++void test_matching_scope() {
++    reset(); unsigned calls = 0;
++    guests[10] = [&](std::uint32_t argument) { CHECK(argument == 8); ++calls; return 0; };
++    guests[11] = [&](std::uint32_t argument) { CHECK(argument == 7); ++calls; return 0; };
++    arm(10, 7, 1); arm(10, 7, 1, true); arm(10, 8, 1); arm(11, 7, 1);
++    cancel(10, 7); CHECK(g_alarms.size() == 2); drain(); CHECK(calls == 2); CHECK(g_alarms.empty());
++}
++void test_reentrant_callback_cancels_and_sets_other_alarms() {
++    reset(); unsigned first = 0, last = 0;
++    guests[10] = [&](std::uint32_t argument) {
++        CHECK(argument == 1); ++first; cancel(20, 2, true); arm(30, 3, 2, true); return 0;
++    };
++    guests[20] = [&](std::uint32_t) { CHECK(false); return 0; };
++    guests[30] = [&](std::uint32_t argument) { CHECK(argument == 3); ++last; return 0; };
++    arm(20, 2, 8); arm(10, 1, 1); drain();
++    CHECK(first == 1); CHECK(last == 1); CHECK(g_alarms.empty());
++}
++void test_zero_delay_and_64bit_job_key() {
++    reset(); unsigned calls = 0; g_next_alarm = (std::uint64_t(1) << 32) + 0x123;
++    guests[10] = [&](std::uint32_t) { ++calls; return 0; };
++    arm(10, 7, 0); CHECK(jobs.begin()->first == 1);
++    CHECK(jobs.begin()->second.a == 0x123); CHECK(jobs.begin()->second.b == 1);
++    run_next(); CHECK(calls == 1); CHECK(g_alarms.empty());
++}
++int main() {
++    install_alarm_bindings(); CHECK(hle.size() == 4);
++    test_repeated_cancel_rearm();
++    if (EXPECT_FIXED) {
++        test_missing_inactive_and_duplicate_timer(); test_callback_rearms_from_returned_delay();
++        test_matching_scope(); test_reentrant_callback_cancels_and_sets_other_alarms();
++        test_zero_delay_and_64bit_job_key();
++    }
++    std::cout << (EXPECT_FIXED ? "Fixed donor alarm behavior passed.\n" : "Original donor leak reproduced.\n");
++}
++'''
++
++
++
++@unittest.skipUnless(REAL_DONOR.exists(), 'needs the pinned donor checkout under private/references')
++class IopAlarmBehaviorTests(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls):
++        compiler = shutil.which('clang++') or shutil.which('g++') or shutil.which('c++')
++        if compiler is None:
++            raise unittest.SkipTest('needs a host C++20 compiler (clang++, g++ or c++)')
++        # Keep the production hash check: a present but changed donor is an error, not a skip.
++        donor = alarm.read_donor(ROOT)
++        derived, removed = alarm.apply_overlay(donor)
++        if alarm.remove_overlay(derived, removed) != donor:
++            raise AssertionError('IOP alarm overlay did not reverse to the pinned donor')
++        cls.folder = tempfile.TemporaryDirectory(prefix='gt4-iop-alarm-behavior-')
++        cls.addClassCleanup(cls.folder.cleanup)
++        cls.binaries = {}
++        for fixed, text in ((False, donor), (True, derived)):
++            structure, globals_, fire, bindings = extract(text)
++            code = HEADER + structure + '\n' + globals_ + DEPENDENCIES + fire
++            code += '\nvoid install_alarm_bindings() {\n' + bindings + '}\n' + TESTS
++            name = 'fixed' if fixed else 'original'
++            source_path = Path(cls.folder.name) / (name + '.cpp')
++            binary = Path(cls.folder.name) / (name + ('.exe' if os.name == 'nt' else ''))
++            source_path.write_text(code, encoding='utf-8', newline='\n')
++            built = subprocess.run(
++                [compiler, '-std=c++20', '-O2', '-Wall', '-Wextra', '-Werror',
++                 '-D_GLIBCXX_ASSERTIONS', f'-DEXPECT_FIXED={int(fixed)}',
++                 str(source_path), '-o', str(binary)],
++                capture_output=True, text=True, timeout=60)
++            if built.returncode:
++                raise AssertionError(f'{name} alarm harness did not compile:\n{built.stdout}\n{built.stderr}')
++            cls.binaries[fixed] = binary
++
++    def run_harness(self, fixed):
++        result = subprocess.run([str(self.binaries[fixed])], capture_output=True, text=True, timeout=30)
++        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
++        print(result.stdout, end='')
++        return result.stdout
++
++    def test_original_donor_reproduces_cancelled_alarm_retention(self):
++        output = self.run_harness(False)
++        self.assertIn('cancel/rearm cycles=2000 retained=2000', output)
++        self.assertIn('Original donor leak reproduced.', output)
++
++    def test_derived_donor_keeps_alarms_bounded_and_preserves_callbacks(self):
++        output = self.run_harness(True)
++        self.assertIn('cancel/rearm cycles=40000 retained=0', output)
++        self.assertIn('Fixed donor alarm behavior passed.', output)
++
++
++if __name__ == '__main__':
++    unittest.main()
+diff --git a/tests/python/test_iop_alarm_cmake.py b/tests/python/test_iop_alarm_cmake.py
+new file mode 100644
+index 0000000..e0a722b
+--- /dev/null
++++ b/tests/python/test_iop_alarm_cmake.py
+@@ -0,0 +1,110 @@
++"""Configure the shared alarm source selection and inspect the real build graph."""
++
++import hashlib
++import importlib.util
++import json
++import shutil
++import subprocess
++import tempfile
++import unittest
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[2]
++REAL_DONOR = ROOT / 'private/references/ps2-web-recomp/runtime/src/iop/libs.cpp'
++spec = importlib.util.spec_from_file_location('prepare_iop_alarm_cmake', ROOT / 'scripts/prepare_iop_alarm.py')
++alarm = importlib.util.module_from_spec(spec)
++spec.loader.exec_module(alarm)
++
++
++@unittest.skipUnless(shutil.which('cmake') and shutil.which('c++'), 'needs CMake and a C++ compiler')
++@unittest.skipUnless(REAL_DONOR.is_file(), 'needs the public pinned donor checkout under private/references')
++class IopAlarmCMakeTests(unittest.TestCase):
++    def setUp(self):
++        self.temporary = tempfile.TemporaryDirectory()
++        self.addCleanup(self.temporary.cleanup)
++        self.root = Path(self.temporary.name)
++        self.donor = self.root / 'private/references/ps2-web-recomp'
++        self.original = self.donor / alarm.DONOR_LIBS
++        self.original.parent.mkdir(parents=True)
++        self.original.write_bytes(REAL_DONOR.read_bytes())
++        self.capsule = self.root / 'private/alarm'
++        alarm.prepare(self.capsule, self.root)
++        (self.root / 'stub.cpp').write_text('int alarm_graph_anchor() { return 0; }\n')
++
++    def configure(self, enabled=True, original_count=1):
++        sources = ';'.join([self.original.as_posix()] * original_count + ['stub.cpp'])
++        (self.root / 'CMakeLists.txt').write_text(
++            'cmake_minimum_required(VERSION 3.24)\n'
++            'project(AlarmGraph LANGUAGES CXX)\n'
++            'set(CMAKE_EXPORT_COMPILE_COMMANDS ON)\n'
++            f'include("{(ROOT / "cmake/IopAlarmRuntime.cmake").as_posix()}")\n'
++            f'set(runtime_sources "{sources}")\n'
++            f'gt4_select_iop_alarm(runtime_sources "{self.donor.as_posix()}")\n'
++            'add_library(alarm_graph STATIC ${runtime_sources})\n'
++        )
++        args = ['cmake', '-S', str(self.root), '-B', str(self.root / 'build')]
++        if enabled:
++            args.append(f'-DGT4_IOP_ALARM_RUNTIME_SOURCE={self.capsule}')
++        return subprocess.run(args, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
++
++    def graph_sources(self):
++        entries = json.loads((self.root / 'build/compile_commands.json').read_text())
++        return [Path(entry['file']).resolve() for entry in entries]
++
++    def test_default_retains_the_original_source(self):
++        result = self.configure(enabled=False)
++        self.assertEqual(result.returncode, 0, result.stdout)
++        sources = self.graph_sources()
++        self.assertEqual(sources.count(self.original.resolve()), 1)
++        self.assertNotIn((self.capsule / 'libs.cpp').resolve(), sources)
++
++    def test_enabled_build_contains_only_the_qualified_replacement(self):
++        result = self.configure()
++        self.assertEqual(result.returncode, 0, result.stdout)
++        sources = self.graph_sources()
++        self.assertNotIn(self.original.resolve(), sources)
++        self.assertEqual(sources.count((self.capsule / 'libs.cpp').resolve()), 1)
++        entries = json.loads((self.root / 'build/compile_commands.json').read_text())
++        replacement = next(entry for entry in entries if Path(entry['file']).resolve() == self.capsule / 'libs.cpp')
++        self.assertIn((self.donor / 'runtime/src/iop').as_posix(), replacement['command'])
++
++    def test_modified_capsule_is_rejected_even_if_its_receipt_is_rewritten(self):
++        source = self.capsule / 'libs.cpp'
++        source.write_bytes(source.read_bytes() + b'\n// unexpected edit\n')
++        receipt = self.capsule / 'runtime.json'
++        manifest = json.loads(receipt.read_text())
++        manifest['libs_sha256'] = hashlib.sha256(source.read_bytes()).hexdigest()
++        receipt.write_text(json.dumps(manifest))
++        result = self.configure()
++        self.assertNotEqual(result.returncode, 0)
++        self.assertIn('qualified PR #250 derivation', result.stdout)
++
++    def test_modified_source_is_rejected_without_a_receipt_change(self):
++        source = self.capsule / 'libs.cpp'
++        source.write_bytes(source.read_bytes() + b'\n// unexpected edit\n')
++        result = self.configure()
++        self.assertNotEqual(result.returncode, 0)
++        self.assertIn('qualified PR #250 derivation', result.stdout)
++
++    def test_modified_donor_is_rejected(self):
++        self.original.write_bytes(self.original.read_bytes() + b'\n// changed donor\n')
++        result = self.configure()
++        self.assertNotEqual(result.returncode, 0)
++        self.assertIn('donor libs.cpp differs', result.stdout)
++
++    def test_missing_capsule_receipt_is_rejected(self):
++        (self.capsule / 'runtime.json').unlink()
++        result = self.configure()
++        self.assertNotEqual(result.returncode, 0)
++        self.assertIn('needs the pinned donor, libs.cpp and runtime.json', result.stdout)
++
++    def test_missing_or_duplicate_original_is_rejected(self):
++        for count in (0, 2):
++            with self.subTest(original_count=count):
++                result = self.configure(original_count=count)
++                self.assertNotEqual(result.returncode, 0)
++                self.assertIn('requires exactly one original iop/libs.cpp', result.stdout)
++
++
++if __name__ == '__main__':
++    unittest.main()

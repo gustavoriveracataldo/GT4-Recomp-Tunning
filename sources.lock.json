@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "gt4": {
+    "url": "https://github.com/escarneiro/gt4-staticrecomp.git",
+    "revision": "13412ccbc769af4a15ec00e9ea004b30b735983b",
+    "patches": [
+      {
+        "path": "patches/gt4/0001-iop-alarm-fix.patch",
+        "sha256": "9923e0f2fbbd48dbfaa9dca375e4471de8fac522891b92bc50c92b43dff2188f"
+      },
+      {
+        "path": "patches/gt4/0002-linux-runtime-selection.patch",
+        "sha256": "07f8c48248f6ca6b90b116c264dd187edc383feab09fb7d5572a7a37b7d1a372"
+      }
+    ]
+  },
+  "donor": {
+    "url": "https://github.com/snuri00/ps2-web-recomp.git",
+    "revision": "1b4808793a12c45125262fd2d5f50a9ec9f7c020",
+    "autocrlf": true
+  },
+  "vulkan_headers": {
+    "url": "https://github.com/KhronosGroup/Vulkan-Headers.git",
+    "revision": "8864cdc896bbc2a9b6eb36b3218fc9ef57908d77"
+  },
+  "sdl": {
+    "url": "https://github.com/s8n/SDL-g29.git",
+    "revision": "1a2d8032c891a2eaa523c0666fd15ff04e81c932",
+    "patches": [
+      {
+        "path": "patches/sdl/0001-g29-initial-input-report.patch",
+        "sha256": "2e755474757390c6b569b67d6b05569f4168b6ed624f7b4d8503e33f537ece8e"
+      },
+      {
+        "path": "patches/sdl/0002-lg4ff-unsigned-effect-iterations.patch",
+        "sha256": "30c4bc34b11aa433e242d197b5432d1bb84b721c32efc104c615b06de362f4de"
+      }
+    ],
+    "final_sources": {
+      "src/joystick/hidapi/SDL_hidapi_lg4ff.c": "d68de11d8450b4aa72bb244fa367a6e68324e5931b1603aab79c98852bbf5fbb",
+      "src/haptic/hidapi/SDL_hidapihaptic_lg4ff.c": "3a5d93ebc3f698ebdba5be0db66f63847b99a535a1c0620ac8bcda1550ca6dec"
+    }
+  },
+  "reference": {
+    "url": "https://github.com/escarneiro/gt4-staticrecomp/releases/download/v1.3.0-rc15/GT4Recomp-1.3.0-rc15-x86_64.AppImage",
+    "filename": "GT4Recomp-1.3.0-rc15-x86_64.AppImage",
+    "sha256": "a48602c0cf6cc33a40dd686affd59a9a29ae86ce4e01352fa055e5321f7d8b96",
+    "size_bytes": 165739000
+  },
+  "sdk": {
+    "image": "registry.gitlab.steamos.cloud/proton/steamrt4/sdk/x86_64:4.0.20260714.251823-0@sha256:6c1789cad862fd8ed9d46d71bbf8752bb7cb2336ab5e9680c0f0e3e7c88d77f1"
+  }
+}

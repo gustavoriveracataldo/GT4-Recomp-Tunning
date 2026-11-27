@@ -1,0 +1,302 @@
+From 438ff6b5917b5a9468f3d04e2e2afa72c07f51fd Mon Sep 17 00:00:00 2001
+From: Ian Bertolucci <ian.diasbertolucci@gmail.com>
+Date: Sun, 15 Nov 2026 16:39:16 -0300
+Subject: [PATCH] Fix the IOP alarm map leak that degrades the frame rate with
+ a wheel
+
+The donor IOP kernel (runtime/src/iop/libs.cpp) never removes a cancelled alarm: CancelAlarm only marks it inactive and fire_alarm returns without erasing an inactive entry, so every CancelAlarm scans g_alarms while it grows. GT4's Logitech wheel driver (LGDEV.IRX) cancels and re-arms an 8 ms alarm each poll, so the map grows by ~125 entries/s while racing and the IOP emulation time (iop_run) rises quadratically race after race. The gamepad path never starts the LGDEV poll, which is why only wheels degrade.
+
+Add scripts/prepare_iop_alarm.py, a capsule that derives iop/libs.cpp with CancelAlarm erasing matched alarms and fire_alarm erasing inactive entries, plus tests/python/test_iop_alarm.py (the overlay applies, reverses and is pinned), and a GT4_IOP_ALARM_RUNTIME_SOURCE option in native/CMakeLists.txt that replaces the donor iop/libs.cpp (mirroring the SPU2/USB capsules).
+
+(cherry picked from commit a7e6ff604abf361b7bca1d8f89c4558b405135ff)
+---
+ native/CMakeLists.txt          |  23 ++++++
+ scripts/prepare_iop_alarm.py   | 109 ++++++++++++++++++++++++++++
+ tests/python/test_iop_alarm.py | 125 +++++++++++++++++++++++++++++++++
+ 3 files changed, 257 insertions(+)
+ create mode 100644 scripts/prepare_iop_alarm.py
+ create mode 100644 tests/python/test_iop_alarm.py
+
+diff --git a/native/CMakeLists.txt b/native/CMakeLists.txt
+index c1d1895..de49e0a 100644
+--- a/native/CMakeLists.txt
++++ b/native/CMakeLists.txt
+@@ -304,6 +304,29 @@ if(GT4_USB_RUNTIME_SOURCE)
+         INCLUDE_DIRECTORIES "${DONOR}/runtime/src/iop;${CMAKE_CURRENT_SOURCE_DIR}")
+     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${usb_capsule}/hw.cpp")
+ endif()
++# IOP alarm leak fix (wheel force-feedback slowdown): capsule (scripts/prepare_iop_alarm.py). Replaces the donor
++# iop/libs.cpp with the derived source whose CancelAlarm erases matched alarms and whose fire_alarm erases inactive
++# entries, so the LGDEV wheel driver's 8 ms poll no longer leaks a growing alarm map that slows the IOP. The manifest
++# pins the derived file's SHA-256.
++set(GT4_IOP_ALARM_RUNTIME_SOURCE "" CACHE PATH "Verified IOP alarm capsule: derived libs.cpp and runtime.json")
++if(GT4_IOP_ALARM_RUNTIME_SOURCE)
++    get_filename_component(iop_alarm_capsule "${GT4_IOP_ALARM_RUNTIME_SOURCE}" ABSOLUTE)
++    if(NOT EXISTS "${iop_alarm_capsule}/libs.cpp" OR NOT EXISTS "${iop_alarm_capsule}/runtime.json")
++        message(FATAL_ERROR "The IOP alarm capsule needs libs.cpp and runtime.json")
++    endif()
++    file(READ "${iop_alarm_capsule}/runtime.json" iop_alarm_manifest)
++    string(JSON iop_alarm_expected GET "${iop_alarm_manifest}" libs_sha256)
++    file(SHA256 "${iop_alarm_capsule}/libs.cpp" iop_alarm_actual)
++    if(NOT iop_alarm_actual STREQUAL iop_alarm_expected)
++        message(FATAL_ERROR "IOP alarm libs.cpp differs from its runtime.json pin")
++    endif()
++    list(FILTER RUNTIME_FILES EXCLUDE REGEX "/iop/libs\\.cpp$")
++    list(APPEND RUNTIME_FILES "${iop_alarm_capsule}/libs.cpp")
++    # The derived file includes the donor's iop headers by name (kernel.hpp, hw.hpp, io.hpp, sio2.hpp, spu2.hpp).
++    set_source_files_properties("${iop_alarm_capsule}/libs.cpp" PROPERTIES
++        INCLUDE_DIRECTORIES "${DONOR}/runtime/src/iop")
++    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${iop_alarm_capsule}/libs.cpp")
++endif()
+ # TASK-017 (slice205 v1, slice206 v2): license demo guard capsule (scripts/prepare_license_guard.py). Replaces the donor
+ # dispatch.cpp (guard at both license loaders' demo-input calls, native/license_guard.*), kernel.cpp (halt
+ # dump, off unless GT4_HALT_DUMP=1) and iop/cdvdfsv.cpp (FSV read trace, off unless GT4_FSV_TRACE=1). Every derived
+diff --git a/scripts/prepare_iop_alarm.py b/scripts/prepare_iop_alarm.py
+new file mode 100644
+index 0000000..d0ec9f1
+--- /dev/null
++++ b/scripts/prepare_iop_alarm.py
+@@ -0,0 +1,109 @@
++"""Derive runtime/src/iop/libs.cpp with the IOP alarm fix (wheel force-feedback slowdown).
++
++The donor's IOP kernel never removes a cancelled alarm from ``g_alarms``: ``CancelAlarm`` only marks it
++inactive and ``fire_alarm`` returns without erasing an inactive entry, so every ``CancelAlarm`` call scans a
++map that grows without bound. GT4's Logitech wheel driver (``LGDEV.IRX``) cancels and re-arms an 8 ms alarm on
++each poll, so while racing the map grows by ~125 entries per second and each ``CancelAlarm`` scans the whole
++map; the IOP emulation time then rises quadratically and the frame rate degrades race after race. It only shows
++with a wheel because the gamepad path never starts the LGDEV polling loop.
++
++The derived ``libs.cpp`` makes ``CancelAlarm`` erase the matching alarms (the scan stays over the handful of
++armed alarms) and makes ``fire_alarm`` erase an inactive entry when its timer fires, so nothing accumulates.
++Everything else is the donor's.
++
++Overlay sections are anchored on unique donor text. Removing them must restore the normalized input, as
++scripts/prepare_perf_runtime.py checks for its overlays.
++"""
++
++import argparse
++import hashlib
++import json
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[1]
++DONOR_LIBS = 'runtime/src/iop/libs.cpp'
++# ps2-web-recomp 1b4808793a12c45125262fd2d5f50a9ec9f7c020, runtime/src/iop/libs.cpp as checked out on Windows (CRLF).
++DONOR_LIBS_SHA256 = '768d67abea4d1bc2ee61d0da12e2198e9dcc1f617a553631aaf4bafebe7b40ff'
++
++# (name, first line of the donor text, first line after it, the text that replaces it). The derived file keeps the
++# donor's includes; the build gives it runtime/src/iop first, then native/, but the fix needs no native header.
++SECTIONS = [
++    ('fire_alarm', 'void fire_alarm(std::uint64_t key) {\n', '    const Alarm a = it->second;\n',
++     'void fire_alarm(std::uint64_t key) {\n'
++     '    auto it = g_alarms.find(key);\n'
++     '    if (it == g_alarms.end()) return;\n'
++     '    if (!it->second.active) {\n'
++     '        g_alarms.erase(it);\n'
++     '        return;\n'
++     '    }\n'),
++    ('cancel_alarm', '    auto cancel_alarm = [](Cpu &c) {\n',
++     '    def("thbase", 37, "CancelAlarm", cancel_alarm);\n',
++     '    auto cancel_alarm = [](Cpu &c) {\n'
++     '        for (auto it = g_alarms.begin(); it != g_alarms.end();) {\n'
++     '            if (it->second.handler == arg(c, 0) && it->second.arg == arg(c, 1))\n'
++     '                it = g_alarms.erase(it);\n'
++     '            else\n'
++     '                ++it;\n'
++     '        }\n'
++     '        c.r[2] = 0;\n'
++     '    };\n'),
++]
++
++
++def apply_overlay(source):
++    """Returns the derived text and the donor text of each section, to check the way back."""
++    removed = []
++    for name, start, end, replacement in SECTIONS:
++        if source.count(start) != 1:
++            raise ValueError(f'{name}: the start anchor must appear exactly once in the donor source')
++        first = source.index(start)
++        last = source.index(end, first)
++        removed.append((replacement, source[first:last]))
++        source = source[:first] + replacement + source[last:]
++    return source, removed
++
++
++def remove_overlay(source, removed):
++    for replacement, original in reversed(removed):
++        if source.count(replacement) != 1:
++            raise ValueError('derived source lacks an overlay section')
++        source = source.replace(replacement, original, 1)
++    return source
++
++
++def read_donor(assets_root):
++    raw = (assets_root / 'private/references/ps2-web-recomp' / DONOR_LIBS).read_bytes()
++    if hashlib.sha256(raw).hexdigest() != DONOR_LIBS_SHA256:
++        raise ValueError(f'Donor source differs from the pinned version: {DONOR_LIBS}')
++    return raw.decode('utf-8').replace('\r\n', '\n')
++
++
++def prepare(output, assets_root=None, donor=None):
++    assets_root = Path(assets_root or ROOT).resolve()
++    output = output.resolve()
++    private = assets_root / 'private'
++    if not output.is_relative_to(private) or output == private:
++        raise ValueError('Derived donor code must stay inside the assets checkout private/')
++    source = read_donor(assets_root) if donor is None else donor.decode('utf-8').replace('\r\n', '\n')
++    derived, removed = apply_overlay(source)
++    if remove_overlay(derived, removed) != source:
++        raise ValueError('IOP alarm overlay does not reverse to the donor input')
++    output.mkdir(parents=True, exist_ok=False)
++    (output / 'libs.cpp').write_text(derived, encoding='utf-8', newline='\n')
++    manifest = {
++        'schema_version': 1,
++        'donor_source': DONOR_LIBS,
++        'donor_sha256': DONOR_LIBS_SHA256,
++        'libs_sha256': hashlib.sha256(derived.encode('utf-8')).hexdigest(),
++        'overlay': 'IOP alarm leak fix: CancelAlarm erases matched alarms and fire_alarm erases inactive entries',
++    }
++    (output / 'runtime.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8', newline='\n')
++    return manifest
++
++
++if __name__ == '__main__':
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument('output', type=Path)
++    parser.add_argument('--assets-root', type=Path)
++    options = parser.parse_args()
++    prepare(options.output, options.assets_root)
+diff --git a/tests/python/test_iop_alarm.py b/tests/python/test_iop_alarm.py
+new file mode 100644
+index 0000000..f6df4d3
+--- /dev/null
++++ b/tests/python/test_iop_alarm.py
+@@ -0,0 +1,125 @@
++"""scripts/prepare_iop_alarm.py: the IOP alarm capsule's derived iop/libs.cpp (wheel force-feedback slowdown).
++
++The tests run on a synthetic donor with every edit point, so they need no private/ checkout; the last test checks the real
++pinned donor when it is present.
++"""
++import hashlib
++import importlib.util
++import json
++import os
++import tempfile
++import unittest
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[2]
++spec = importlib.util.spec_from_file_location('prepare_iop_alarm', ROOT / 'scripts/prepare_iop_alarm.py')
++alarm = importlib.util.module_from_spec(spec)
++spec.loader.exec_module(alarm)
++REAL_DONOR = ROOT / 'private/references/ps2-web-recomp' / alarm.DONOR_LIBS
++
++# The donor's structure around the edit points (not the donor's text): fire_alarm and the CancelAlarm HLE.
++SYNTHETIC_DONOR = '''#include "kernel.hpp"
++#include "hw.hpp"
++#include "ps2/state.hpp"
++
++#include <map>
++
++namespace ps2::iop::kernel {
++
++struct Alarm {
++    std::uint32_t handler, arg;
++    bool active;
++};
++
++std::map<std::uint64_t, Alarm> g_alarms;
++std::uint64_t g_next_alarm = 1;
++
++void fire_alarm(std::uint64_t key) {
++    auto it = g_alarms.find(key);
++    if (it == g_alarms.end() || !it->second.active) return;
++    const Alarm a = it->second;
++    g_alarms.erase(it);
++}
++
++void set_alarm() { g_alarms[g_next_alarm++] = Alarm{0, 0, true}; }
++
++void install() {
++    auto cancel_alarm = [](Cpu &c) {
++        for (auto &[k, a] : g_alarms)
++            if (a.handler == arg(c, 0) && a.arg == arg(c, 1)) a.active = false;
++        c.r[2] = 0;
++    };
++    def("thbase", 37, "CancelAlarm", cancel_alarm);
++    def("thbase", 38, "iCancelAlarm", cancel_alarm);
++}
++
++} // namespace ps2::iop::kernel
++'''
++
++
++class IopAlarmRuntimeTests(unittest.TestCase):
++    def setUp(self):
++        self.folder = tempfile.TemporaryDirectory()
++        self.assets = Path(self.folder.name)
++        (self.assets / 'private').mkdir()
++
++    def tearDown(self):
++        self.folder.cleanup()
++
++    def test_every_edit_point_is_found_once(self):
++        derived, _ = alarm.apply_overlay(SYNTHETIC_DONOR)
++        self.assertEqual(derived.count('if (it == g_alarms.end()) return;'), 1)
++        self.assertEqual(derived.count('if (!it->second.active) {'), 1)
++        self.assertEqual(derived.count('it = g_alarms.erase(it);'), 1)
++        self.assertNotIn('a.active = false;', derived)
++
++    def test_cancelled_alarms_are_erased_not_just_deactivated(self):
++        derived, _ = alarm.apply_overlay(SYNTHETIC_DONOR)
++        self.assertIn('g_alarms.erase(it);', derived)  # both fire_alarm (inactive) and cancel_alarm erase
++        self.assertNotIn('!it->second.active) return;', derived)
++
++    def test_overlay_reverses_to_the_donor(self):
++        derived, removed = alarm.apply_overlay(SYNTHETIC_DONOR)
++        self.assertEqual(alarm.remove_overlay(derived, removed), SYNTHETIC_DONOR)
++
++    def test_unknown_or_repeated_donor_text_is_refused(self):
++        with self.assertRaises(ValueError):
++            alarm.apply_overlay('// not the donor iop/libs.cpp\n')
++        with self.assertRaises(ValueError):
++            alarm.apply_overlay(SYNTHETIC_DONOR + 'void fire_alarm(std::uint64_t key) {\n')
++
++    def test_pinned_donor_hash_is_checked(self):
++        donor = self.assets / 'private/references/ps2-web-recomp' / alarm.DONOR_LIBS
++        donor.parent.mkdir(parents=True)
++        donor.write_bytes(SYNTHETIC_DONOR.encode('utf-8'))
++        with self.assertRaisesRegex(ValueError, 'differs from the pinned version'):
++            alarm.prepare(self.assets / 'private' / 'alarm', self.assets)
++        self.assertEqual(len(alarm.DONOR_LIBS_SHA256), 64)
++
++    def test_prepare_writes_the_capsule_with_its_hash(self):
++        out = self.assets / 'private' / 'alarm'
++        receipt = alarm.prepare(out, self.assets, donor=SYNTHETIC_DONOR.encode('utf-8'))
++        written = (out / 'libs.cpp').read_bytes()
++        self.assertEqual(receipt['libs_sha256'], hashlib.sha256(written).hexdigest())
++        self.assertEqual(receipt['donor_source'], alarm.DONOR_LIBS)
++        self.assertEqual(receipt['donor_sha256'], alarm.DONOR_LIBS_SHA256)
++        on_disk = json.loads((out / 'runtime.json').read_text(encoding='utf-8'))
++        self.assertEqual(on_disk, receipt)
++        with self.assertRaises(FileExistsError):
++            alarm.prepare(out, self.assets, donor=SYNTHETIC_DONOR.encode('utf-8'))
++
++    def test_output_must_stay_in_private(self):
++        with self.assertRaisesRegex(ValueError, 'private'):
++            alarm.prepare(self.assets / 'outside', self.assets, donor=SYNTHETIC_DONOR.encode('utf-8'))
++
++    @unittest.skipUnless(REAL_DONOR.exists(), 'needs the pinned donor checkout under private/references')
++    def test_real_donor_matches_the_pin_and_derives(self):
++        raw = REAL_DONOR.read_bytes()
++        self.assertEqual(hashlib.sha256(raw).hexdigest(), alarm.DONOR_LIBS_SHA256)
++        normalized = raw.decode('utf-8').replace('\r\n', '\n')
++        derived, removed = alarm.apply_overlay(normalized)
++        self.assertEqual(alarm.remove_overlay(derived, removed), normalized)
++
++
++if __name__ == '__main__':
++    unittest.main()
+-- 
+2.56.1
+
