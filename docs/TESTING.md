@@ -247,8 +247,14 @@ La validación comprueba conteo, punteros, rangos, valores finitos y orden de RP
 la capacidad anterior.
 
 Las grabaciones nuevas usan metadatos manuales versión 3. Las versiones 1 y 2 siguen interpretándose con sus
-políticas originales, incluso con los ajustes live apagados. La confirmación física de la respuesta corregida
-y de una repetición nueva queda pendiente de la prueba del usuario.
+políticas originales, incluso con los ajustes live apagados. El usuario confirmó que desapareció la demora y que
+el embrague sigue siendo gradual. La comprobación de una repetición nueva continúa pendiente por separado.
+
+La captura corta del candidato nuevo registró cinco cambios entre segunda y tercera y 2.939 muestras.
+En las 2.289 muestras con embrague totalmente liberado, acelerador solicitado/final superior al 80 %, limitador
+apagado y control del jugador, no se observó la diferencia superior a 40 rad/s de la captura anterior.
+Las capturas pertenecen a conducciones distintas: este resultado respalda la prueba funcional, sin establecer
+un tiempo universal de sincronización para todos los coches o cambios.
 
 - El juego recompiló y pasaron `native_hshifter` y `native_wheel`; el controlador pasó 598.979 comprobaciones.
   Los casos nuevos distinguen el par exacto de V2 y V3, mantienen el piso al cambiar el par instantáneo y comprueban

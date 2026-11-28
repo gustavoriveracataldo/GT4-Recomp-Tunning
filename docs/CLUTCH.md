@@ -3,7 +3,8 @@
 La rama de desarrollo añade un embrague de fricción progresivo para el cambio en H de GT4 NTSC-U v2.00.
 Se configura en **Wheel**, usa la calibración existente de **Clutch** y permanece desactivado por defecto.
 No forma parte del release público v0.1.0. El usuario confirmó que el pedal funciona perfectamente en la prueba
-privada de Bazzite. La reproducción de una carrera nueva con embrague sigue pendiente de confirmación separada.
+privada de Bazzite. También confirmó que la capacidad corregida elimina la demora al volver a acelerar y conserva
+el acople gradual. La reproducción de una carrera nueva con embrague sigue pendiente de confirmación separada.
 
 ## Activación y uso
 
