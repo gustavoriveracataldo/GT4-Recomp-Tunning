@@ -24,6 +24,9 @@ velocidad del drivetrain supera el umbral conservador usado por el selector; su 
 
 La primera identificación del jugador admite la familia de carreras `RaceSinglePlayer`; Sunday Cup es la referencia
 para comprobarla. Otros modos, repeticiones, pausa, contexto inválido o pérdida de entrada no autorizan escrituras.
+La palanca respeta la retención original de la salida, la inhibición de cambios de la transmisión y el fin de carrera.
+Durante esos periodos, ambos puntos de intervención ceden el control a GT4 sin cambiar marcha, embrague ni solicitudes
+originales. Cuando el juego devuelve el control al jugador, se exigen dos muestras nuevas de la palanca.
 Las repeticiones y fantasmas originales no registran las posiciones H adicionales, por lo que una vuelta modificada
 puede no reproducirse fielmente. No se cambia el formato de partida.
 
@@ -38,6 +41,8 @@ intervención contra las unidades de nuestra ISO verificada y evita el puntero c
   y antes de las fuerzas, y mantienen el escritor posterior en el mismo destino. No se generan pulsos de subir o bajar.
 - La identidad usa el input físico embebido en la carrera, compartido por `CarRecord + 0x343C` y `Automobile + 0x0C`.
   Se resuelve de nuevo antes de intervenir, con comprobaciones de rango, modo, pausa, propiedad y tipo de transmisión.
+- Ambos puntos comprueban `Automobile + 0x5BE` (`u16`, inhibición del selector), `Automobile + 0x5C0` (`u8`, retención
+  de salida) y `RaceBase + 0xD80` (`u32`, fin de carrera), antes de sustituir el control original.
 - La ausencia de un dispositivo SDL referenciado y las asignaciones ambiguas se distinguen del punto muerto.
   Se exigen dos muestras consecutivas estables. Con la palanca conectada a la base, no se ha validado distinguir
   su desconexión física del estado sin botones que representa neutral mientras la base permanece conectada.
@@ -45,4 +50,5 @@ intervención contra las unidades de nuestra ISO verificada y evita el puntero c
   los archivos originales. Las unidades derivadas y el ejecutable permanecen privados.
 
 Las pruebas de configuración, generación y RAM simulada no sustituyen una prueba real en pista. La aceptación física
-debe comprobar salto de marchas sin intermedias, neutral, reversa, reinicio de carrera, dirección, pedales y FFB.
+debe comprobar salto de marchas sin intermedias, neutral, reversa, salida, llegada, reinicio de carrera, dirección,
+pedales y FFB.

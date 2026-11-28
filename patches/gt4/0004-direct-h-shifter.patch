@@ -777,10 +777,10 @@ index cefc78a7..03cccac1 100644
  }
 diff --git a/native/hshifter.cpp b/native/hshifter.cpp
 new file mode 100644
-index 00000000..e750ff2f
+index 00000000..f6f82f6c
 --- /dev/null
 +++ b/native/hshifter.cpp
-@@ -0,0 +1,365 @@
+@@ -0,0 +1,391 @@
 +#include "hshifter.hpp"
 +
 +#include <cmath>
@@ -799,7 +799,8 @@ index 00000000..e750ff2f
 +enum class Rejection {
 +  none, unfocused, invalid_input, unstable_gate, no_base, stale_base,
 +  base_vtable, unsupported_race,
-+  race_state, paused, frozen, input_vtable, input_state, replay,
++  race_state, paused, frozen, race_ended, shift_inhibited, start_held,
++  input_vtable, input_state, replay,
 +  organization, car_list, car_pointer, scene_changed,
 +  manual_transmission, engine, speed, gear, reverse_speed, reverse_type
 +};
@@ -817,6 +818,9 @@ index 00000000..e750ff2f
 +    case Rejection::race_state: return "race-not-live";
 +    case Rejection::paused: return "race-paused";
 +    case Rejection::frozen: return "race-frozen";
++    case Rejection::race_ended: return "race-ended";
++    case Rejection::shift_inhibited: return "original-shift-inhibit";
++    case Rejection::start_held: return "original-start-hold";
 +    case Rejection::input_vtable: return "race-input-vtable-unrecognized";
 +    case Rejection::input_state: return "race-input-not-live";
 +    case Rejection::replay: return "replay-input";
@@ -944,13 +948,19 @@ index 00000000..e750ff2f
 +  // object, while other car indices use its dummy input. No HUD target heuristic.
 +  if (!method(ram, size, g.base, 0x64u, 0x244u, 0x003D5EC0u))
 +    return rejected(Rejection::unsupported_race);
-+  std::uint32_t mode = 0, pause = 0, freeze = 0;
++  std::uint32_t mode = 0, pause = 0, freeze = 0, ended = 0;
 +  if (!read(ram, size, std::uint64_t(g.base) + 0xCC8u, mode) || mode >= 2)
 +    return rejected(Rejection::race_state);
 +  if (!read(ram, size, std::uint64_t(g.base) + 0xCD8u, pause) || pause != 0)
 +    return rejected(Rejection::paused);
 +  if (!read(ram, size, std::uint64_t(g.base) + 0xD48u, freeze) || freeze != 0)
 +    return rejected(Rejection::frozen);
++  // RacePS2Base::raceEnd (0x0033CCF0) sets this flag. The game's
++  // post-race driver must retain control even while the physical input is live.
++  if (!read(ram, size, std::uint64_t(g.base) + 0xD80u, ended) || ended != 0) {
++    reset_stability();
++    return rejected(Rejection::race_ended);
++  }
 +
 +  const std::uint64_t input = std::uint64_t(g.base) + kBaseInputOffset;
 +  if (!method(ram, size, input, 0xD0u, 0x2Cu, 0x00426D50u))
@@ -989,6 +999,22 @@ index 00000000..e750ff2f
 +      return rejected(Rejection::car_pointer);
 +  }
 +  if (owners != 1) return rejected(Rejection::car_pointer);
++
++  // These original dynamics flags precede the manual selectors: +0x5BE is
++  // the halfword checked by 0x0036C8E8 / 0x00351EB0; +0x5C0 is held by
++  // DynamicsConductor's start countdown (0x0034DD90) until this car is released.
++  // Check them in the common path so neither hook overrides a game-owned shift.
++  std::uint16_t shift_inhibited = 0;
++  std::uint8_t start_held = 0;
++  if (!read(ram, size, std::uint64_t(out.automobile) + 0x5BEu, shift_inhibited) ||
++      shift_inhibited != 0) {
++    reset_stability();
++    return rejected(Rejection::shift_inhibited);
++  }
++  if (!read(ram, size, std::uint64_t(out.automobile) + 0x5C0u, start_held) || start_held != 0) {
++    reset_stability();
++    return rejected(Rejection::start_held);
++  }
 +
 +  std::uint8_t control_type = 0;
 +  // The original selector uses 0 for manual C160, 1 for manual C690
@@ -1190,10 +1216,10 @@ index 00000000..967e6a09
 +}  // namespace gt4::hshifter
 diff --git a/native/hshifter_fixture.cpp b/native/hshifter_fixture.cpp
 new file mode 100644
-index 00000000..4a7594bd
+index 00000000..72a61b0a
 --- /dev/null
 +++ b/native/hshifter_fixture.cpp
-@@ -0,0 +1,300 @@
+@@ -0,0 +1,362 @@
 +#include "hshifter.hpp"
 +
 +#include <array>
@@ -1473,6 +1499,67 @@ index 00000000..4a7594bd
 +          "ordinary MT selector cannot restore an intermediate fifth gear");
 +  }
 +}
++
++void original_race_control_guards() {
++  struct Inhibit {
++    std::uint32_t address;
++    std::uint32_t value;
++    unsigned bytes;
++  };
++  const std::array<Inhibit, 4> inhibits{{
++    {Game::automobile + 0x5BEu, 1, 2},
++    {Game::automobile + 0x5BEu, 0x100, 2},  // The high byte is significant.
++    {Game::automobile + 0x5C0u, 1, 1},
++    {Game::base + 0xD80u, 1, 4}
++  }};
++  constexpr std::uint64_t original = 0x123456789ABCDEF0ull;
++  for (const auto &inhibit : inhibits) {
++    for (const int gate : {4, 0, -1}) {
++      Game game;
++      game.prime(gate);
++      auto set_inhibit = [&](std::uint32_t value) {
++        if (inhibit.bytes == 1) game.put<std::uint8_t>(inhibit.address, value);
++        else if (inhibit.bytes == 2) game.put<std::uint16_t>(inhibit.address, value);
++        else game.put<std::uint32_t>(inhibit.address, value);
++      };
++      set_inhibit(inhibit.value);
++      // A flag can change between hooks in the same update. Even a previously
++      // stable gate must not replace the original selector's full argument.
++      game.unchanged([&] {
++        check(gt4::hshifter::writer_target(game.ram.data(), game.ram.size(), Game::automobile,
++                                         original) == original,
++              "a newly asserted original inhibit wins over an already stable H gate");
++      }, "an inhibited writer is read-only");
++      // Seed controls which H normally clears or replaces, including neutral's
++      // clutch state, to detect writes beyond the actual gear byte.
++      game.put<std::uint8_t>(Game::automobile + 0x624u, 6);
++      game.put<std::uint8_t>(Game::automobile + 0x626u, 1);
++      game.put<float>(Game::automobile + 0x618u, 1.0f);
++      game.put<std::uint8_t>(Game::automobile + 0x566u, 1);
++      game.put<std::uint8_t>(Game::automobile + 0x567u, 1);
++      game.put<std::uint8_t>(Game::automobile + 0x62Au, 7);
++      game.unchanged([&] {
++        for (std::uint64_t frame = 3; frame <= 5; ++frame) {
++          game.tick(gate, frame);
++          check(gt4::hshifter::writer_target(game.ram.data(), game.ram.size(), Game::automobile,
++                                           original) == original,
++                "start/finish preserves original shifts for forward, neutral and reverse gates");
++        }
++      }, "the entire guest RAM remains unchanged during original start/finish control");
++      set_inhibit(0);
++      game.unchanged([&] {
++        game.tick(4, 6);
++        check(gt4::hshifter::writer_target(game.ram.data(), game.ram.size(), Game::automobile,
++                                         original) == original,
++              "one sample after release cannot reuse a gate held before the start/finish block");
++      }, "the first fresh sample after release is read-only");
++      game.tick(4, 7);
++      check(game.gear() == 4, "H shifting resumes after two live samples when the game releases control");
++      check(gt4::hshifter::writer_target(game.ram.data(), game.ram.size(), Game::automobile, 5) == 4,
++            "resumed H shifting still bypasses intermediate gears");
++    }
++  }
++}
 +#endif
 +
 +}  // namespace
@@ -1491,6 +1578,7 @@ index 00000000..4a7594bd
 +  malformed_pointers_and_revalidation();
 +  neutral_reverse_and_limits();
 +  ordinary_manual_transmissions();
++  original_race_control_guards();
 +#endif
 +  std::printf("hshifter fixture: %u checks passed\n", checks);
 +}

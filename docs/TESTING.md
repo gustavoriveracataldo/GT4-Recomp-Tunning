@@ -120,7 +120,7 @@ unidades privadas. El pedal de embrague todavía no interviene; se conserva el a
 
 - Pasaron 17 pruebas Rust de configuración Wheel, 14 de integración del launcher y 5 del preparador/capacidades.
 - Pasaron 23 pruebas Python de la receta y 5 del generador de unidades directas.
-- Pasaron `native_hshifter` y `native_wheel` en el SDK. La fixture actual del controlador comprueba 1.311 condiciones.
+- Pasaron `native_hshifter` y `native_wheel` en el SDK. La fixture actual del controlador comprueba 1.815 condiciones.
 - La derivación conserva el inventario original `83387682…` y cambia únicamente las tres inserciones declaradas.
   La configuración CMake comprobó las unidades derivadas y la activación del controlador; el juego completó sus
   706 tareas de construcción en un directorio separado.
@@ -131,5 +131,13 @@ La tabla del ELF original selecciona el algoritmo manual retardado con el tipo 1
 Se corrigió la condición para los tipos manuales comprobados 0/1/6 y se añadió una regresión para MT normal,
 manteniendo bloqueado el tipo 2. En la siguiente carrera, el registro del candidato corregido mostró cambios reales
 de quinta a tercera y de tercera a primera en la transmisión del jugador, además de posiciones neutrales estables.
-El coche utilizado tiene cinco marchas. Falta la confirmación física completa del usuario sobre conducción, neutral,
-reversa y continuidad de dirección, pedales y FFB; estos registros no certifican aún todos esos comportamientos.
+El coche utilizado tiene cinco marchas. El usuario confirmó que los cambios directos funcionan perfectamente,
+pero detectó que la palanca también imponía su marcha antes de la salida y después de la llegada.
+
+Se corrigieron ambos puntos de intervención para respetar los bloqueos originales: el halfword de inhibición
+`Automobile + 0x5BE`, el byte de retención de salida `Automobile + 0x5C0` y el flag de fin de carrera `RaceBase + 0xD80`.
+El código original mantiene la retención hasta liberar cada coche y limpia el flag de fin al inicializar la carrera.
+Las regresiones comprueban toda la RAM sin cambios, el argumento original de 64 bits del escritor, posiciones de avance,
+neutral y reversa, el byte alto del halfword y la recuperación tras dos muestras nuevas. También cubren un bloqueo que
+aparece entre ambos puntos de intervención dentro del mismo frame. La prueba física de esta corrección está pendiente;
+la confirmación anterior no certifica todavía salida, llegada, reversa ni continuidad completa de pedales y FFB.
