@@ -120,7 +120,7 @@ unidades privadas. El pedal de embrague todavía no interviene; se conserva el a
 
 - Pasaron 17 pruebas Rust de configuración Wheel, 14 de integración del launcher y 5 del preparador/capacidades.
 - Pasaron 23 pruebas Python de la receta y 5 del generador de unidades directas.
-- Pasaron `native_hshifter` y `native_wheel` en el SDK. La fixture actual del controlador comprueba 1.815 condiciones.
+- Pasaron `native_hshifter` y `native_wheel` en el SDK. La fixture actual del controlador comprueba 2.949 condiciones.
 - La derivación conserva el inventario original `83387682…` y cambia únicamente las tres inserciones declaradas.
   La configuración CMake comprobó las unidades derivadas y la activación del controlador; el juego completó sus
   706 tareas de construcción en un directorio separado.
@@ -139,5 +139,12 @@ Se corrigieron ambos puntos de intervención para respetar los bloqueos original
 El código original mantiene la retención hasta liberar cada coche y limpia el flag de fin al inicializar la carrera.
 Las regresiones comprueban toda la RAM sin cambios, el argumento original de 64 bits del escritor, posiciones de avance,
 neutral y reversa, el byte alto del halfword y la recuperación tras dos muestras nuevas. También cubren un bloqueo que
-aparece entre ambos puntos de intervención dentro del mismo frame. La prueba física de esta corrección está pendiente;
-la confirmación anterior no certifica todavía salida, llegada, reversa ni continuidad completa de pedales y FFB.
+aparece entre ambos puntos de intervención dentro del mismo frame.
+
+La primera prueba de esos tres bloqueos reveló otra fase: la pantalla «presiona el acelerador» todavía permitía cambiar.
+Una lectura del estado real mostró `Automobile + 0x56B = 1`, con las otras inhibiciones en cero. El selector original
+solo utiliza la caja configurada si `+0x56A != 1` y `+0x56B == 0`; se aplica ahora ese mismo contrato. La ruta original
+de la primera línea de control libera el estado 1, mientras la detección de meta escribe el estado 5 antes de `raceEnd`.
+Las regresiones nuevas cubren el modo especial 1 y los estados 1–8 del conductor con las otras inhibiciones en cero.
+La segunda corrección está compilada y sus pruebas nativas pasan. Falta comprobarla físicamente; la confirmación anterior
+no certifica todavía salida, llegada, reversa ni continuidad completa de pedales y FFB.

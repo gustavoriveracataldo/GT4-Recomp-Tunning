@@ -777,10 +777,10 @@ index cefc78a7..03cccac1 100644
  }
 diff --git a/native/hshifter.cpp b/native/hshifter.cpp
 new file mode 100644
-index 00000000..f6f82f6c
+index 00000000..ef882897
 --- /dev/null
 +++ b/native/hshifter.cpp
-@@ -0,0 +1,391 @@
+@@ -0,0 +1,405 @@
 +#include "hshifter.hpp"
 +
 +#include <cmath>
@@ -799,7 +799,7 @@ index 00000000..f6f82f6c
 +enum class Rejection {
 +  none, unfocused, invalid_input, unstable_gate, no_base, stale_base,
 +  base_vtable, unsupported_race,
-+  race_state, paused, frozen, race_ended, shift_inhibited, start_held,
++  race_state, paused, frozen, race_ended, shift_inhibited, start_held, driver_override,
 +  input_vtable, input_state, replay,
 +  organization, car_list, car_pointer, scene_changed,
 +  manual_transmission, engine, speed, gear, reverse_speed, reverse_type
@@ -821,6 +821,7 @@ index 00000000..f6f82f6c
 +    case Rejection::race_ended: return "race-ended";
 +    case Rejection::shift_inhibited: return "original-shift-inhibit";
 +    case Rejection::start_held: return "original-start-hold";
++    case Rejection::driver_override: return "original-driver-control";
 +    case Rejection::input_vtable: return "race-input-vtable-unrecognized";
 +    case Rejection::input_state: return "race-input-not-live";
 +    case Rejection::replay: return "replay-input";
@@ -1014,6 +1015,19 @@ index 00000000..f6f82f6c
 +  if (!read(ram, size, std::uint64_t(out.automobile) + 0x5C0u, start_held) || start_held != 0) {
 +    reset_stability();
 +    return rejected(Rejection::start_held);
++  }
++
++  // Match the original selector's control override at 0x0036C918: mode 1
++  // or any nonzero driver state bypasses the player's configured selector.
++  // This includes the pre-start "press the accelerator" state (1) before
++  // the countdown hold is set, and the goal-line transition to state 5
++  // (0x00357D00 -> 0x00343D78 -> 0x003454A8 -> 0x00464C38), before raceEnd.
++  std::int8_t control_mode = 0;
++  std::uint8_t driver_state = 0;
++  if (!read(ram, size, std::uint64_t(out.automobile) + 0x56Au, control_mode) || control_mode == 1 ||
++      !read(ram, size, std::uint64_t(out.automobile) + 0x56Bu, driver_state) || driver_state != 0) {
++    reset_stability();
++    return rejected(Rejection::driver_override);
 +  }
 +
 +  std::uint8_t control_type = 0;
@@ -1216,10 +1230,10 @@ index 00000000..967e6a09
 +}  // namespace gt4::hshifter
 diff --git a/native/hshifter_fixture.cpp b/native/hshifter_fixture.cpp
 new file mode 100644
-index 00000000..72a61b0a
+index 00000000..8f939e02
 --- /dev/null
 +++ b/native/hshifter_fixture.cpp
-@@ -0,0 +1,362 @@
+@@ -0,0 +1,371 @@
 +#include "hshifter.hpp"
 +
 +#include <array>
@@ -1506,11 +1520,20 @@ index 00000000..72a61b0a
 +    std::uint32_t value;
 +    unsigned bytes;
 +  };
-+  const std::array<Inhibit, 4> inhibits{{
++  const std::array<Inhibit, 13> inhibits{{
 +    {Game::automobile + 0x5BEu, 1, 2},
 +    {Game::automobile + 0x5BEu, 0x100, 2},  // The high byte is significant.
 +    {Game::automobile + 0x5C0u, 1, 1},
-+    {Game::base + 0xD80u, 1, 4}
++    {Game::base + 0xD80u, 1, 4},
++    {Game::automobile + 0x56Au, 1, 1},  // Original selector override.
++    {Game::automobile + 0x56Bu, 1, 1},  // Press-the-accelerator screen, before start hold.
++    {Game::automobile + 0x56Bu, 2, 1},
++    {Game::automobile + 0x56Bu, 3, 1},
++    {Game::automobile + 0x56Bu, 4, 1},
++    {Game::automobile + 0x56Bu, 5, 1},  // Goal-line transition, before raceEnd.
++    {Game::automobile + 0x56Bu, 6, 1},
++    {Game::automobile + 0x56Bu, 7, 1},
++    {Game::automobile + 0x56Bu, 8, 1}
 +  }};
 +  constexpr std::uint64_t original = 0x123456789ABCDEF0ull;
 +  for (const auto &inhibit : inhibits) {
