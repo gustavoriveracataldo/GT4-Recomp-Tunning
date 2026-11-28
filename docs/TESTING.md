@@ -208,7 +208,7 @@ eje, configuración interna 0, modelo de motor 0 y disposición FR/FF. Consulta 
 
 Estas comprobaciones no ejecutan una carrera física completa. Después de probar el candidato, el usuario confirmó
 que el pedal funciona perfectamente. Señaló que el indicador de marcha permanecía tenue durante la conducción.
-La trayectoria de una repetición nueva con embrague sigue pendiente de confirmación separada. Tampoco se certifican
+La trayectoria de una repetición nueva con ese candidato no se confirmó por separado. Tampoco se certifican
 calado/rearranque, desgaste, temperatura, coches de tracción integral ni fantasmas. El ralentí y el indicador de RPM
 conservan límites del motor original.
 
@@ -248,7 +248,9 @@ la capacidad anterior.
 
 Las grabaciones nuevas usan metadatos manuales versión 3. Las versiones 1 y 2 siguen interpretándose con sus
 políticas originales, incluso con los ajustes live apagados. El usuario confirmó que desapareció la demora y que
-el embrague sigue siendo gradual. La comprobación de una repetición nueva continúa pendiente por separado.
+el embrague sigue siendo gradual. Después confirmó que la repetición de una carrera nueva reproduce bien la conducción.
+Esta aceptación corresponde al candidato privado V3 con G29 en Bazzite y el RX-7 de la prueba; no valida todas
+las geometrías, coches o modalidades de GT4 ni amplía el soporte de fantasmas.
 
 La captura corta del candidato nuevo registró cinco cambios entre segunda y tercera y 2.939 muestras.
 En las 2.289 muestras con embrague totalmente liberado, acelerador solicitado/final superior al 80 %, limitador
