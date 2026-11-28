@@ -23,13 +23,20 @@ marcha neutral: su HUD puede conservar la marcha atenuada, mientras Wheel muestr
 velocidad del drivetrain supera el umbral conservador usado por el selector; su escala física queda pendiente de medir.
 
 La primera identificación del jugador admite la familia de carreras `RaceSinglePlayer`; Sunday Cup es la referencia
-para comprobarla. Otros modos, repeticiones, pausa, contexto inválido o pérdida de entrada no autorizan escrituras.
+para comprobarla. Otros modos, pausa, contexto inválido o pérdida de entrada no autorizan control desde la palanca.
 La palanca cede al control original desde la pantalla «presiona el acelerador», durante la salida y desde la meta.
 También respeta la retención de salida, la inhibición de cambios de la transmisión y el flag de fin de carrera.
 Durante esos periodos, ambos puntos de intervención ceden el control a GT4 sin cambiar marcha, embrague ni solicitudes
 originales. Cuando el juego devuelve el control al jugador, se exigen dos muestras nuevas de la palanca.
-Las repeticiones y fantasmas originales no registran las posiciones H adicionales, por lo que una vuelta modificada
-puede no reproducirse fielmente. No se cambia el formato de partida.
+Las repeticiones nuevas de estas carreras registran la orden H dentro de la extensión nativa del paquete de control.
+Al reproducirlas se usa esa orden, sin consultar la palanca ni exigir que H esté activado en Wheel. Las repeticiones
+antiguas sin esa información siguen el comportamiento original. Las carreras grabadas con la primera versión de H
+perdieron las marchas directas: esta corrección no puede recuperar esos datos.
+
+Una repetición grabada con H necesita un runtime con `direct-h-shifter-replay-v1` para reproducir esos cambios fielmente.
+El contenedor de repetición y el formato de partida permanecen nativos; un ejecutable anterior puede leer la repetición,
+pero carece de la interpretación H necesaria. Los **fantasmas de una vuelta todavía no tienen soporte H validado**:
+utilizan otro grabador. Su fidelidad no queda cubierta por esta corrección.
 
 ## Implementación
 
@@ -38,8 +45,9 @@ El trabajo de investigación de [luanantony en PR #255](https://github.com/moesu
 intervención contra las unidades de nuestra ISO verificada y evita el puntero cacheado y el bloque de parámetros del PR.
 
 - `Automobile + 0x624` es la relación real, no una copia del indicador del HUD.
-- Tres inserciones en unidades AOT notifican el contexto de carrera, aplican el destino después del embrague automático
-  y antes de las fuerzas, y mantienen el escritor posterior en el mismo destino. No se generan pulsos de subir o bajar.
+- Cinco inserciones en cuatro unidades AOT notifican el contexto, registran y consumen la orden por paquete, aplican el
+  destino después del embrague automático y antes de las fuerzas, y mantienen el escritor posterior en ese destino.
+  No se generan pulsos de subir o bajar.
 - La identidad usa el input físico embebido en la carrera, compartido por `CarRecord + 0x343C` y `Automobile + 0x0C`.
   Se resuelve de nuevo antes de intervenir, con comprobaciones de rango, modo, pausa, propiedad y tipo de transmisión.
 - Ambos puntos comprueban `Automobile + 0x5BE` (`u16`, inhibición del selector), `Automobile + 0x5C0` (`u8`, retención
@@ -49,9 +57,13 @@ intervención contra las unidades de nuestra ISO verificada y evita el puntero c
 - La ausencia de un dispositivo SDL referenciado y las asignaciones ambiguas se distinguen del punto muerto.
   Se exigen dos muestras consecutivas estables. Con la palanca conectada a la base, no se ha validado distinguir
   su desconexión física del estado sin botones que representa neutral mientras la base permanece conectada.
+- La extensión añade seis bytes después de los cuatro o seis comandos nativos. Incluye identificación, versión y
+  posición; la ausencia de una orden válida devuelve el control original. La compresión original conserva bytes
+  inactivos entre paquetes: el productor H hereda esa cola del grabador y el consumidor restaura solo la longitud,
+  para que las transiciones entre marcha, neutral y ausencia de orden no alteren las diferencias comprimidas.
 - `hshifter_units.py` conserva el inventario base fijado y verifica que eliminar sus inserciones recupera exactamente
   los archivos originales. Las unidades derivadas y el ejecutable permanecen privados.
 
 Las pruebas de configuración, generación y RAM simulada no sustituyen una prueba real en pista. La aceptación física
 debe comprobar salto de marchas sin intermedias, neutral, reversa, salida, llegada, reinicio de carrera, dirección,
-pedales y FFB.
+pedales, FFB y una repetición completa de una carrera nueva.

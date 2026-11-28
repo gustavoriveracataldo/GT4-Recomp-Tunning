@@ -777,12 +777,13 @@ index cefc78a7..03cccac1 100644
  }
 diff --git a/native/hshifter.cpp b/native/hshifter.cpp
 new file mode 100644
-index 00000000..ef882897
+index 00000000..3f52420e
 --- /dev/null
 +++ b/native/hshifter.cpp
-@@ -0,0 +1,405 @@
+@@ -0,0 +1,575 @@
 +#include "hshifter.hpp"
 +
++#include <array>
 +#include <cmath>
 +#include <cstdio>
 +#include <cstring>
@@ -795,6 +796,16 @@ index 00000000..ef882897
 +constexpr std::uint32_t kLowestObject = 0x00100000u;
 +constexpr std::uint32_t kBaseInputOffset = 0x123CCu;
 +constexpr float kReverseSpeedLimit = 0.2778f;
++constexpr std::array<std::uint8_t, 4> kReplayMagic{'G', 'T', '4', 'H'};
++constexpr std::uint8_t kReplayVersion = 1;
++constexpr std::size_t kPacketSize = 32;
++constexpr std::size_t kMetadataSize = 6;
++
++#ifdef GT4_TARGET_SPEC2
++constexpr bool kSupportedTarget = false;
++#else
++constexpr bool kSupportedTarget = true;
++#endif
 +
 +enum class Rejection {
 +  none, unfocused, invalid_input, unstable_gate, no_base, stale_base,
@@ -858,6 +869,21 @@ index 00000000..ef882897
 +  std::uint32_t context_engine = 0;
 +  std::uint32_t last_applied_car = 0;
 +  bool last_was_neutral = false;
++  bool have_mode = false;
++  std::uint32_t mode = 0;
++  bool packet_active = false;
++  bool packet_replay = false;
++  int packet_gate = 0;
++  std::uint32_t packet_input = 0;
++  std::uint64_t packet_frame = 0;
++  std::uint64_t packet_generation = 0;
++  std::uint64_t applied_generation = 0;
++  bool prepared = false;
++  int prepared_gate = 0;
++  std::uint64_t prepared_frame = 0;
++  std::uint32_t cursor_input = 0;
++  std::uint32_t cursor = 0;
++  bool have_cursor = false;
 +  Rejection last_rejection = Rejection::none;
 +  bool logged_rejection = false;
 +};
@@ -897,6 +923,14 @@ index 00000000..ef882897
 +  reset_stability();
 +}
 +
++void reset_application() {
++  g.packet_active = false;
++  g.prepared = false;
++  g.last_applied_car = 0;
++  g.last_was_neutral = false;
++  g.applied_generation = 0;
++}
++
 +void report(Rejection reason) {
 +  if (!g.logged_rejection || g.last_rejection != reason) {
 +    std::fprintf(stderr, "[hshifter] context %s (base=0x%08X display=0x%08X frame=%llu)\n",
@@ -926,6 +960,8 @@ index 00000000..ef882897
 +}
 +
 +struct Player {
++  std::uint32_t input = 0;
++  bool replay = false;
 +  std::uint32_t automobile = 0;
 +  std::uint32_t engine = 0;
 +  std::uint8_t gear = 0;
@@ -934,10 +970,11 @@ index 00000000..ef882897
 +  float speed = 0.0f;
 +};
 +
-+bool player(const std::uint8_t *ram, std::size_t size, Player &out) {
++enum class Intent { host, packet };
++
++bool player(const std::uint8_t *ram, std::size_t size, Player &out,
++            Intent intent, bool control_guards = true) {
 +  if (ram == nullptr || size < kGuestRamSize) return rejected(Rejection::car_pointer);
-+  if (!g.focused) return rejected(Rejection::unfocused);
-+  if (!g.input_valid) return rejected(Rejection::invalid_input);
 +  if (g.base == 0) return rejected(Rejection::no_base);
 +  if (g.base_frame != g.frame) {
 +    reset_stability();
@@ -950,27 +987,33 @@ index 00000000..ef882897
 +  if (!method(ram, size, g.base, 0x64u, 0x244u, 0x003D5EC0u))
 +    return rejected(Rejection::unsupported_race);
 +  std::uint32_t mode = 0, pause = 0, freeze = 0, ended = 0;
-+  if (!read(ram, size, std::uint64_t(g.base) + 0xCC8u, mode) || mode >= 2)
++  if (!read(ram, size, std::uint64_t(g.base) + 0xCC8u, mode))
 +    return rejected(Rejection::race_state);
++  out.replay = mode >= 2;
++  if (intent == Intent::host && out.replay) return rejected(Rejection::replay);
 +  if (!read(ram, size, std::uint64_t(g.base) + 0xCD8u, pause) || pause != 0)
 +    return rejected(Rejection::paused);
 +  if (!read(ram, size, std::uint64_t(g.base) + 0xD48u, freeze) || freeze != 0)
 +    return rejected(Rejection::frozen);
 +  // RacePS2Base::raceEnd (0x0033CCF0) sets this flag. The game's
 +  // post-race driver must retain control even while the physical input is live.
-+  if (!read(ram, size, std::uint64_t(g.base) + 0xD80u, ended) || ended != 0) {
++  if (!read(ram, size, std::uint64_t(g.base) + 0xD80u, ended) || (control_guards && ended != 0)) {
 +    reset_stability();
 +    return rejected(Rejection::race_ended);
 +  }
 +
 +  const std::uint64_t input = std::uint64_t(g.base) + kBaseInputOffset;
++  out.input = static_cast<std::uint32_t>(input);
 +  if (!method(ram, size, input, 0xD0u, 0x2Cu, 0x00426D50u))
 +    return rejected(Rejection::input_vtable);
 +  std::uint32_t input_mode = 0, replay = 0, input_enabled = 0;
-+  if (!read(ram, size, input + 0x1C4u, input_mode) || input_mode >= 2 ||
++  if (!read(ram, size, input + 0x1C4u, input_mode) || input_mode != mode ||
 +      !read(ram, size, input + 0x1CCu, input_enabled) || input_enabled == 0)
 +    return rejected(Rejection::input_state);
-+  if (!read(ram, size, input + 0x1C8u, replay) || replay != 0)
++  // setRunMode (0x00426BF8) defines playback as mode >= 2, including
++  // result/replay phases above 3. Freeze/pause and the original driver guards
++  // still exclude game-owned control; mode alone never authorizes a shift.
++  if (!read(ram, size, input + 0x1C8u, replay) || replay != (out.replay ? 1u : 0u))
 +    return rejected(Rejection::replay);
 +
 +  std::uint32_t organization = 0;
@@ -1008,11 +1051,12 @@ index 00000000..ef882897
 +  std::uint16_t shift_inhibited = 0;
 +  std::uint8_t start_held = 0;
 +  if (!read(ram, size, std::uint64_t(out.automobile) + 0x5BEu, shift_inhibited) ||
-+      shift_inhibited != 0) {
++      (control_guards && shift_inhibited != 0)) {
 +    reset_stability();
 +    return rejected(Rejection::shift_inhibited);
 +  }
-+  if (!read(ram, size, std::uint64_t(out.automobile) + 0x5C0u, start_held) || start_held != 0) {
++  if (!read(ram, size, std::uint64_t(out.automobile) + 0x5C0u, start_held) ||
++      (control_guards && start_held != 0)) {
 +    reset_stability();
 +    return rejected(Rejection::start_held);
 +  }
@@ -1024,8 +1068,9 @@ index 00000000..ef882897
 +  // (0x00357D00 -> 0x00343D78 -> 0x003454A8 -> 0x00464C38), before raceEnd.
 +  std::int8_t control_mode = 0;
 +  std::uint8_t driver_state = 0;
-+  if (!read(ram, size, std::uint64_t(out.automobile) + 0x56Au, control_mode) || control_mode == 1 ||
-+      !read(ram, size, std::uint64_t(out.automobile) + 0x56Bu, driver_state) || driver_state != 0) {
++  if (!read(ram, size, std::uint64_t(out.automobile) + 0x56Au, control_mode) ||
++      !read(ram, size, std::uint64_t(out.automobile) + 0x56Bu, driver_state) ||
++      (control_guards && (control_mode == 1 || driver_state != 0))) {
 +    reset_stability();
 +    return rejected(Rejection::driver_override);
 +  }
@@ -1052,29 +1097,46 @@ index 00000000..ef882897
 +    g.context_car = out.automobile;
 +    g.context_engine = out.engine;
 +    reset_stability();
-+    return rejected(Rejection::scene_changed);
++    reset_application();
++    // A recorded packet is already tied to this freshly validated input owner.
++    // Do not lose its first directive when replay allocates a new Automobile.
++    // Only a new live host selection needs an additional debounce interval.
++    if (intent == Intent::host) return rejected(Rejection::scene_changed);
 +  }
 +  g.context_car = out.automobile;
 +  g.context_engine = out.engine;
-+  if (!g.stable) return rejected(Rejection::unstable_gate);
++  if (intent == Intent::host) {
++    if (!g.on) return false;
++    if (!g.focused) return rejected(Rejection::unfocused);
++    if (!g.input_valid) return rejected(Rejection::invalid_input);
++    if (!g.stable) return rejected(Rejection::unstable_gate);
++  }
 +  return true;
 +}
 +
-+bool target(const Player &car, int &gear) {
-+  if (g.gate == 0) {
++bool target(const Player &car, int gate, int &gear) {
++  if (gate == 0) {
 +    gear = car.gear;  // No fictitious neutral gear byte is written.
 +    return true;
 +  }
-+  if (g.gate == -1) {
++  if (gate == -1) {
 +    if (car.drivetrain_type == 4) return rejected(Rejection::reverse_type);
 +    if (car.gear != 0 && std::abs(car.speed) >= kReverseSpeedLimit)
 +      return rejected(Rejection::reverse_speed);
 +    gear = 0;
 +    return true;
 +  }
-+  if (g.gate < 1 || g.gate > car.gear_count) return rejected(Rejection::gear);
-+  gear = g.gate;
++  if (gate < 1 || gate > car.gear_count) return rejected(Rejection::gear);
++  gear = gate;
 +  return true;
++}
++
++bool packet_target(const std::uint8_t *ram, std::size_t size,
++                   std::uint32_t automobile, Player &car, int &desired) {
++  return g.packet_active && g.packet_frame == g.frame &&
++         player(ram, size, car, Intent::packet) && car.automobile == automobile &&
++         car.input == g.packet_input && car.replay == g.packet_replay &&
++         (car.replay || g.on) && target(car, g.packet_gate, desired);
 +}
 +
 +}  // namespace
@@ -1092,14 +1154,14 @@ index 00000000..ef882897
 +bool enabled() { return g.on; }
 +
 +void sample(bool valid, int gate, std::uint64_t frame, bool focused) {
-+  if (!g.on) return;
++  if (!kSupportedTarget) return;
 +  const bool consecutive_frame = g.have_frame && g.frame != std::numeric_limits<std::uint64_t>::max() &&
 +                                 frame == g.frame + 1;
 +  const bool duplicate = g.have_frame && frame == g.frame;
 +  g.frame = frame;
 +  g.have_frame = true;
 +  g.focused = focused;
-+  if (!valid || !focused || gate < -1 || gate > 6) {
++  if (!g.on || !valid || !focused || gate < -1 || gate > 6) {
 +    reset_samples();
 +    return;
 +  }
@@ -1120,37 +1182,144 @@ index 00000000..ef882897
 +}
 +
 +void note_race_update(const std::uint8_t *ram, std::size_t size, std::uint32_t self) {
-+  if (!g.on) return;
++  if (!kSupportedTarget) return;
 +  std::uint32_t organization = 0, mode = 0, pause = 0, freeze = 0;
 +  if (!object(self, 0xD4Cu, size) || !base_method(ram, size, self) ||
 +      !read(ram, size, std::uint64_t(self) + 0x6Cu, organization)) {
 +    g.base = 0;
 +    reset_samples();
++    reset_application();
 +    return;
 +  }
 +  if (g.base != 0 && (g.base != self || g.base_org != organization ||
-+      g.frame < g.base_frame || g.frame - g.base_frame > 1)) reset_stability();
++      g.frame < g.base_frame || g.frame - g.base_frame > 1)) {
++    reset_stability();
++    reset_application();
++    g.have_cursor = false;
++  }
 +  g.base = self;
 +  g.base_org = organization;
 +  g.base_frame = g.frame;
-+  if (!read(ram, size, std::uint64_t(self) + 0xCC8u, mode) || mode >= 2 ||
++  if (!read(ram, size, std::uint64_t(self) + 0xCC8u, mode) ||
 +      !read(ram, size, std::uint64_t(self) + 0xCD8u, pause) || pause != 0 ||
-+      !read(ram, size, std::uint64_t(self) + 0xD48u, freeze) || freeze != 0) reset_stability();
++      !read(ram, size, std::uint64_t(self) + 0xD48u, freeze) || freeze != 0) {
++    reset_stability();
++    reset_application();
++  }
++  if (g.have_mode && g.mode != mode) {
++    reset_samples();
++    reset_application();
++    g.have_cursor = false;
++  }
++  g.have_mode = true;
++  g.mode = mode;
++  if (mode >= 2) reset_samples();
 +}
 +
 +void note_race_display(const std::uint8_t *ram, std::size_t size, std::uint32_t self) {
-+  if (!g.on) return;
++  if (!kSupportedTarget) return;
 +  g.display = object(self, 0x30u, size) && method(ram, size, self, 0, 0x14u, 0x0039DBB8u) ? self : 0;
 +}
 +
-+void before_drivetrain(std::uint8_t *ram, std::size_t size, std::uint32_t automobile) {
-+  if (!g.on) return;
++void record_control_packet(std::uint8_t *ram, std::size_t size, std::uint32_t input) {
++  if (!kSupportedTarget) return;
++  if (std::uint64_t(input) != std::uint64_t(g.base) + kBaseInputOffset) return;
++  g.prepared = false;
++  if (!g.on || !object(input, 0x1D0u, size)) return;
 +  Player car;
-+  if (!player(ram, size, car) || car.automobile != automobile) return;
++  if (!player(ram, size, car, Intent::packet, false) || car.replay || car.input != input) return;
++  const std::uint64_t packet = std::uint64_t(input) + 0x150u;
++  const std::uint64_t previous = std::uint64_t(input) + 0xF4u;
++  std::uint8_t count = 0;
++  if (!object(packet, kPacketSize, size) || !object(previous, kPacketSize, size) ||
++      !read(ram, size, packet + 3u, count) || (count != 4 && count != 6)) return;
++  // fetch clears the live packet, but the decoder retains extension bytes
++  // beyond count. Match the encoder's inactive raw tail to its own preceding
++  // packet (Recorder at Input+DC, previous packet at +24), including a
++  // NO_OVERRIDE packet. Otherwise a later extension-length increase corrupts
++  // native delta decoding even when the current prefix is unchanged.
++  std::memcpy(ram + packet + 16u + count, ram + previous + 16u + count, 16u - count);
++  std::uint32_t cursor = 0;
++  if (!read(ram, size, std::uint64_t(input) + 0x11Cu, cursor)) return;
++  // The same race/input addresses can be reused on retry. Detect the native
++  // recorder reset before annotating, so an old debounced host gate cannot be
++  // recorded as the first directive of a fresh run.
++  if (g.have_cursor && g.cursor_input == input && cursor < g.cursor) {
++    reset_application();
++    reset_stability();
++  }
 +  int desired = 0;
-+  if (!target(car, desired)) return;
++  if (!player(ram, size, car, Intent::host) || car.input != input ||
++      !target(car, g.gate, desired)) return;
++  // The first 4/6 bytes contain native conductor/B-Spec commands. Append only
++  // inside the packet's 16-byte extension. Retain the raw appended tail after
++  // recording: the native delta codec copies all 32 encoder-state bytes, while
++  // its decoder updates only count extension bytes and retains its old tail.
++  const std::uint64_t metadata = packet + 16u + count;
++  std::memcpy(ram + metadata, kReplayMagic.data(), kReplayMagic.size());
++  write<std::uint8_t>(ram, metadata + 4u, kReplayVersion);
++  write<std::uint8_t>(ram, metadata + 5u, static_cast<std::uint8_t>(g.gate + 1));
++  write<std::uint8_t>(ram, packet + 3u, static_cast<std::uint8_t>(count + kMetadataSize));
++  g.prepared = true;
++  g.prepared_gate = g.gate;
++  g.prepared_frame = g.frame;
++}
++
++void consume_control_packet(std::uint8_t *ram, std::size_t size, std::uint32_t input) {
++  if (!kSupportedTarget) return;
++  // Other cars/ghosts may fetch controls between this player's input and
++  // physics. Their packets cannot invalidate the player's pending directive.
++  if (std::uint64_t(input) != std::uint64_t(g.base) + kBaseInputOffset) return;
++  const bool prepared = g.prepared && g.prepared_frame == g.frame;
++  const int prepared_gate = g.prepared_gate;
++  g.prepared = false;
++  // Absence is an explicit NO_OVERRIDE directive, including another packet in
++  // the same VBlank. Never allow an earlier replay gate to survive validation.
++  g.packet_active = false;
++  if (++g.packet_generation == 0) reset_application();
++  if (!object(input, 0x1D0u, size)) return;
++  Player car;
++  if (!player(ram, size, car, Intent::packet, false) || car.input != input) {
++    return;
++  }
++  std::uint32_t cursor = 0;
++  if (!read(ram, size, std::uint64_t(input) + 0x11Cu, cursor)) return;
++  if (g.have_cursor && g.cursor_input == input && cursor < g.cursor) {
++    reset_application();
++    reset_stability();
++  }
++  g.cursor_input = input;
++  g.cursor = cursor;
++  g.have_cursor = true;
++  const std::uint64_t packet = std::uint64_t(input) + 0x150u;
++  std::uint8_t count = 0, version = 0, encoded_gate = 0;
++  if (!object(packet, kPacketSize, size) || !read(ram, size, packet + 3u, count) ||
++      (count != 4 + kMetadataSize && count != 6 + kMetadataSize)) {
++    return;
++  }
++  const auto native_count = static_cast<std::uint8_t>(count - kMetadataSize);
++  const std::uint64_t metadata = packet + 16u + native_count;
++  if (std::memcmp(ram + metadata, kReplayMagic.data(), kReplayMagic.size()) != 0 ||
++      !read(ram, size, metadata + 4u, version) || version != kReplayVersion ||
++      !read(ram, size, metadata + 5u, encoded_gate) || encoded_gate > 7) {
++    return;
++  }
++  if (!car.replay && (!g.on || !prepared || int(encoded_gate) - 1 != prepared_gate)) return;
++  g.packet_active = true;
++  g.packet_replay = car.replay;
++  g.packet_gate = int(encoded_gate) - 1;
++  g.packet_input = input;
++  g.packet_frame = g.frame;
++  write<std::uint8_t>(ram, packet + 3u, native_count);
++}
++
++void before_drivetrain(std::uint8_t *ram, std::size_t size, std::uint32_t automobile) {
++  if (!kSupportedTarget) return;
++  Player car;
++  int desired = 0;
++  if (!packet_target(ram, size, automobile, car, desired)) return;
 +  report(Rejection::none);
-+  const bool neutral = g.gate == 0;
++  const bool neutral = g.packet_gate == 0;
 +  const bool leaving_neutral = g.last_applied_car == automobile && g.last_was_neutral && !neutral;
 +  const std::uint64_t address = automobile;
 +  if (neutral) {
@@ -1168,30 +1337,31 @@ index 00000000..ef882897
 +  if (desired != car.gear || neutral != (g.last_applied_car == automobile && g.last_was_neutral) ||
 +      leaving_neutral) {
 +    std::fprintf(stderr, "[hshifter] car=0x%08X gear=%u -> %d gate=%s drivetrain-speed=%.3f\n",
-+                 automobile, unsigned(car.gear), desired, neutral ? "N" : (g.gate == -1 ? "R" : "forward"),
++                 automobile, unsigned(car.gear), desired, neutral ? "N" : (g.packet_gate == -1 ? "R" : "forward"),
 +                 double(car.speed));
 +  }
 +  g.last_applied_car = automobile;
 +  g.last_was_neutral = neutral;
++  g.applied_generation = g.packet_generation;
 +}
 +
 +std::uint64_t writer_target(const std::uint8_t *ram, std::size_t size,
 +                            std::uint32_t automobile, std::uint64_t original) {
-+  if (!g.on) return original;
++  if (!kSupportedTarget) return original;
 +  Player car;
-+  if (!player(ram, size, car) || car.automobile != automobile) return original;
 +  int desired = 0;
-+  if (!target(car, desired)) return original;
++  if (g.applied_generation != g.packet_generation || g.last_applied_car != automobile ||
++      !packet_target(ram, size, automobile, car, desired)) return original;
 +  return static_cast<std::uint64_t>(desired);
 +}
 +
 +}  // namespace gt4::hshifter
 diff --git a/native/hshifter.hpp b/native/hshifter.hpp
 new file mode 100644
-index 00000000..967e6a09
+index 00000000..1ebeebe9
 --- /dev/null
 +++ b/native/hshifter.hpp
-@@ -0,0 +1,36 @@
+@@ -0,0 +1,44 @@
 +#pragma once
 +// Direct H-pattern gears for the verified GT4 NTSC-U v2.00 single-player path.
 +// Transmission field research: luanantony, upstream PR #255, commit b4f0fab.
@@ -1217,6 +1387,14 @@ index 00000000..967e6a09
 +// Optional diagnostic observer; HUD target or visibility never grants ownership.
 +void note_race_display(const std::uint8_t *ram, std::size_t size, std::uint32_t self);
 +
++// Verified RaceInput::getAutomobileControl sites, before recordControl and before
++// its final 32-byte packet copy respectively. Record stable live intent in the
++// native extension; consume that same packet for live play and saved playback.
++// Playback with valid metadata works without an attached wheel or a live mod
++// setting. Stock/malformed packets never grant direct-gear control.
++void record_control_packet(std::uint8_t *ram, std::size_t size, std::uint32_t input);
++void consume_control_packet(std::uint8_t *ram, std::size_t size, std::uint32_t input);
++
 +// Runs after the game's automatic clutch update, before drivetrain forces.
 +// Neutral opens that clutch without interpreting a manual clutch pedal.
 +void before_drivetrain(std::uint8_t *ram, std::size_t size, std::uint32_t automobile);
@@ -1230,12 +1408,13 @@ index 00000000..967e6a09
 +}  // namespace gt4::hshifter
 diff --git a/native/hshifter_fixture.cpp b/native/hshifter_fixture.cpp
 new file mode 100644
-index 00000000..8f939e02
+index 00000000..98d382ed
 --- /dev/null
 +++ b/native/hshifter_fixture.cpp
-@@ -0,0 +1,371 @@
+@@ -0,0 +1,624 @@
 +#include "hshifter.hpp"
 +
++#include <algorithm>
 +#include <array>
 +#include <cmath>
 +#include <cstdio>
@@ -1257,10 +1436,12 @@ index 00000000..8f939e02
 +}
 +
 +struct Game {
++  using Packet = std::array<std::uint8_t, 32>;
 +  static constexpr std::uint32_t base = 0x01000000u;
 +  static constexpr std::uint32_t base_table = 0x00682000u;
 +  static constexpr std::uint32_t input_table = 0x00686000u;
 +  static constexpr std::uint32_t input = base + 0x123CCu;
++  static constexpr std::uint32_t packet = input + 0x150u;
 +  static constexpr std::uint32_t org = 0x01200000u;
 +  static constexpr std::uint32_t cars = 0x01201000u;
 +  static constexpr std::uint32_t array = 0x01202000u;
@@ -1292,6 +1473,7 @@ index 00000000..8f939e02
 +    put<std::uint32_t>(input + 0xD0u, input_table);
 +    put<std::uint32_t>(input_table + 0x2Cu, 0x00426D50u);
 +    put<std::uint32_t>(input + 0x1CCu, 1);
++    put<std::uint8_t>(packet + 3u, 6);
 +    put<std::uint32_t>(org + 0x60u, cars);
 +    put<std::uint32_t>(cars, 2);
 +    put<std::uint32_t>(cars + 8u, array);
@@ -1315,12 +1497,55 @@ index 00000000..8f939e02
 +  void tick(int gate, std::uint64_t frame, bool valid = true, bool focused = true, bool context = true) {
 +    gt4::hshifter::sample(valid, gate, frame, focused);
 +    if (context) gt4::hshifter::note_race_update(ram.data(), ram.size(), base);
++    gt4::hshifter::record_control_packet(ram.data(), ram.size(), input);
++    const auto count = get<std::uint8_t>(packet + 3u);
++    if (gt4::hshifter::enabled() && (count == 10 || count == 12))
++      std::memcpy(ram.data() + input + 0xF4u, ram.data() + packet, 32);
++    gt4::hshifter::consume_control_packet(ram.data(), ram.size(), input);
 +    gt4::hshifter::before_drivetrain(ram.data(), ram.size(), automobile);
 +  }
 +
 +  void prime(int gate = 6) {
 +    tick(gate, 1);
 +    tick(gate, 2);
++  }
++
++  Packet control_packet() const {
++    Packet result{};
++    std::memcpy(result.data(), ram.data() + packet, result.size());
++    return result;
++  }
++
++  void control_packet(const Packet &value) {
++    std::memcpy(ram.data() + packet, value.data(), value.size());
++  }
++
++  void run_mode(std::uint32_t mode) {
++    put<std::uint32_t>(base + 0xCC8u, mode);
++    put<std::uint32_t>(input + 0x1C4u, mode);
++    put<std::uint32_t>(input + 0x1C8u, mode >= 2 ? 1u : 0u);
++  }
++
++  Packet record_packet(int gate, std::uint64_t frame, bool valid = true, bool focused = true) {
++    gt4::hshifter::sample(valid, gate, frame, focused);
++    gt4::hshifter::note_race_update(ram.data(), ram.size(), base);
++    gt4::hshifter::record_control_packet(ram.data(), ram.size(), input);
++    const auto recorded = control_packet();
++    std::memcpy(ram.data() + input + 0xF4u, recorded.data(), recorded.size());
++    // The native compressor advances its cursor before the consume site.
++    put<std::uint32_t>(input + 0x11Cu, static_cast<std::uint32_t>(frame));
++    gt4::hshifter::consume_control_packet(ram.data(), ram.size(), input);
++    gt4::hshifter::before_drivetrain(ram.data(), ram.size(), automobile);
++    return recorded;
++  }
++
++  void replay(const Packet &value, std::uint64_t frame, bool host_valid = false, int host_gate = 6) {
++    gt4::hshifter::sample(host_valid, host_gate, frame, false);
++    gt4::hshifter::note_race_update(ram.data(), ram.size(), base);
++    control_packet(value);
++    put<std::uint32_t>(input + 0x11Cu, static_cast<std::uint32_t>(frame));
++    gt4::hshifter::consume_control_packet(ram.data(), ram.size(), input);
++    gt4::hshifter::before_drivetrain(ram.data(), ram.size(), automobile);
 +  }
 +
 +  std::uint8_t gear() const { return get<std::uint8_t>(automobile + 0x624u); }
@@ -1583,6 +1808,195 @@ index 00000000..8f939e02
 +    }
 +  }
 +}
++
++void recorded_direct_gears() {
++  struct Controls { std::uint8_t gear, clutch; float engagement; std::uint64_t writer; };
++  const std::array<int, 14> gates{5, 5, 3, 3, 0, 0, 3, 3, -1, -1, 0, 0, 5, 5};
++  std::vector<Game::Packet> recording;
++  std::vector<Controls> expected;
++  Game live;
++  live.put<std::uint8_t>(Game::automobile + 0x624u, 5);
++  for (std::size_t i = 0; i < gates.size(); ++i) {
++    recording.push_back(live.record_packet(gates[i], i + 1));
++    expected.push_back({live.gear(), live.clutch(), live.engagement(),
++      gt4::hshifter::writer_target(live.ram.data(), live.ram.size(), Game::automobile,
++                                  0x123456789ABCDEF0ull)});
++    check(live.control_packet()[3] == 6, "the live packet regains its native extension length");
++  }
++  check(recording[0][3] == 6 && recording[1][3] == 12 && recording[2][3] == 6,
++        "RLE sees native-to-metadata and metadata-to-NO_OVERRIDE transitions");
++  check(expected[3].gear == 3 && expected[3].clutch == 3, "recording includes direct fifth-to-third");
++  check(expected[5].gear == 3 && expected[5].clutch == 0, "recording includes explicit neutral");
++  check(expected[9].gear == 0 && expected[9].clutch == 2, "recording includes reverse at rest");
++
++  Game playback;
++  playback.put<std::uint8_t>(Game::automobile + 0x624u, 5);
++  playback.run_mode(2);
++  gt4::hshifter::configure(false);
++  for (std::size_t i = 0; i < gates.size(); ++i) {
++    playback.replay(recording[i], i + 1, true, i % 2 ? -1 : 6);
++    check(playback.gear() == expected[i].gear && playback.clutch() == expected[i].clutch &&
++          playback.engagement() == expected[i].engagement,
++          "recorded gear/clutch trajectory matches live with config OFF and no focused wheel");
++    check(gt4::hshifter::writer_target(playback.ram.data(), playback.ram.size(), Game::automobile,
++                                     0x123456789ABCDEF0ull) == expected[i].writer,
++          "the recorded packet drives the same full-width writer result");
++  }
++}
++
++void packet_lifetime_and_prefix() {
++  for (const std::uint8_t native_count : {std::uint8_t{4}, std::uint8_t{6}}) {
++    Game game;
++    Game::Packet original{};
++    for (std::size_t i = 0; i < original.size(); ++i) original[i] = static_cast<std::uint8_t>(i * 7 + 3);
++    original[3] = native_count;
++    game.control_packet(original);
++    // The native recorder retains the raw unused tail between packets.
++    std::memcpy(game.ram.data() + Game::input + 0xF4u, original.data(), original.size());
++    game.prime(5);
++    auto consumed = game.control_packet();
++    check(consumed[3] == native_count, "live consumption restores the native extension length");
++    for (unsigned i = 0; i < original.size(); ++i) {
++      if (i >= 16 + native_count && i < 16 + native_count + 6) continue;
++      check(consumed[i] == original[i], "all bytes outside the appended metadata remain native");
++    }
++    const auto saved = game.record_packet(5, 3);
++    check(saved[3] == native_count + 6, "metadata fits after either supported native prefix");
++    for (unsigned i = 0; i < native_count; ++i)
++      check(saved[16 + i] == original[16 + i], "native conductor and B-Spec bytes are preserved");
++
++    // A new host sample after recording cannot replace that packet's intent.
++    gt4::hshifter::sample(true, -1, 3, false);
++    check(gt4::hshifter::writer_target(game.ram.data(), game.ram.size(), Game::automobile, 1) == 5,
++          "live writer uses the consumed packet rather than newer wheel/focus state");
++    gt4::hshifter::consume_control_packet(game.ram.data(), game.ram.size(), 0x00622B60u);
++    check(gt4::hshifter::writer_target(game.ram.data(), game.ram.size(), Game::automobile, 1) == 5,
++          "an unrelated input packet cannot erase the player's directive");
++    // Consume a second owner packet in the same VBlank: absence explicitly ends
++    // the override even though no host frame advanced.
++    game.control_packet(original);
++    gt4::hshifter::consume_control_packet(game.ram.data(), game.ram.size(), Game::input);
++    game.unchanged([&] {
++      gt4::hshifter::before_drivetrain(game.ram.data(), game.ram.size(), Game::automobile);
++      check(gt4::hshifter::writer_target(game.ram.data(), game.ram.size(), Game::automobile,
++                                       0x123456789ABCDEF0ull) == 0x123456789ABCDEF0ull,
++            "same-frame NO_OVERRIDE invalidates both drivetrain and writer latches");
++    }, "same-frame NO_OVERRIDE performs no guest write");
++  }
++}
++
++Game::Packet marked_packet(int gate, std::uint8_t native_count = 6) {
++  Game::Packet packet{};
++  packet[3] = native_count + 6;
++  const std::array<std::uint8_t, 6> metadata{'G', 'T', '4', 'H', 1,
++                                          static_cast<std::uint8_t>(gate + 1)};
++  std::copy(metadata.begin(), metadata.end(), packet.begin() + 16 + native_count);
++  return packet;
++}
++
++void replay_identity_and_malformed_packets() {
++  constexpr std::uint64_t original_writer = 0x123456789ABCDEF0ull;
++  for (const std::uint32_t mode : {2u, 3u, 4u}) {
++    Game game;
++    game.run_mode(mode);
++    gt4::hshifter::configure(false);
++    gt4::hshifter::sample(false, 0, 1, false);
++    gt4::hshifter::note_race_update(game.ram.data(), game.ram.size(), Game::base);
++    for (unsigned malformed = 0; malformed < 8; ++malformed) {
++      auto packet = marked_packet(3);
++      switch (malformed) {
++        case 0: packet[3] = 6; break;  // Old native replay, even with similar unused tail.
++        case 1: packet[3] = 255; break;
++        case 2: packet[3] = 11; break;
++        case 3: packet[22] = 'X'; break;
++        case 4: packet[26] = 2; break;
++        case 5: packet[27] = 8; break;
++        case 6: packet[3] = 0; break;
++        case 7: packet[3] = 16; break;
++      }
++      game.control_packet(packet);
++      game.unchanged([&] {
++        gt4::hshifter::record_control_packet(game.ram.data(), game.ram.size(), Game::input);
++        gt4::hshifter::consume_control_packet(game.ram.data(), game.ram.size(), Game::input);
++        gt4::hshifter::before_drivetrain(game.ram.data(), game.ram.size(), Game::automobile);
++        check(gt4::hshifter::writer_target(game.ram.data(), game.ram.size(), Game::automobile,
++                                         original_writer) == original_writer,
++              "stock or malformed replay never replaces the original writer");
++      }, "stock and malformed replay packets preserve the entire guest RAM");
++    }
++    for (const auto pointer : {0u, 0xFFFFFFFFu, 0x01FFFFFCu}) {
++      game.unchanged([&] {
++        gt4::hshifter::record_control_packet(game.ram.data(), game.ram.size(), pointer);
++        gt4::hshifter::consume_control_packet(game.ram.data(), game.ram.size(), pointer);
++      }, "invalid packet owners cannot cause an out-of-bounds access or write");
++    }
++  }
++}
++
++void replay_transition_and_original_guards() {
++  Game game;
++  game.run_mode(2);
++  gt4::hshifter::configure(false);
++  game.replay(marked_packet(3), 1);
++  check(game.gear() == 3, "saved direct gears work while live H setting is disabled");
++  game.put<std::uint8_t>(Game::automobile + 0x56Bu, 5);
++  game.control_packet(marked_packet(4));
++  gt4::hshifter::consume_control_packet(game.ram.data(), game.ram.size(), Game::input);
++  game.unchanged([&] {
++    gt4::hshifter::before_drivetrain(game.ram.data(), game.ram.size(), Game::automobile);
++    check(gt4::hshifter::writer_target(game.ram.data(), game.ram.size(), Game::automobile, 2) == 2,
++          "original post-goal driver still wins during recorded playback");
++  }, "recorded playback cannot bypass the original driver override");
++  game.put<std::uint8_t>(Game::automobile + 0x56Bu, 0);
++  gt4::hshifter::configure(true);
++  game.replay(marked_packet(3), 2, true, 6);
++  game.run_mode(0);
++  gt4::hshifter::note_race_update(game.ram.data(), game.ram.size(), Game::base);
++  game.control_packet(Game::Packet{});
++  game.put<std::uint8_t>(Game::packet + 3u, 6);
++  game.unchanged([&] { game.tick(5, 3); }, "returning from playback needs a fresh first wheel sample");
++  game.tick(5, 4);
++  check(game.gear() == 5, "two fresh live samples resume direct gears after playback");
++}
++
++void packet_context_reuse_and_live_authority() {
++  Game game;
++  game.prime(5);
++  game.run_mode(2);
++  game.put<std::uint32_t>(Game::record + 0x18u, Game::other_car);
++  game.put<std::uint32_t>(Game::other_car + 0x0Cu, Game::input);
++  game.put<std::uint32_t>(Game::other_car + 0x10u, Game::engine);
++  game.put<std::uint8_t>(Game::other_car + 0x546u, 1);
++  game.put<std::uint8_t>(Game::other_car + 0x624u, 5);
++  gt4::hshifter::sample(false, 0, 3, false);
++  gt4::hshifter::note_race_update(game.ram.data(), game.ram.size(), Game::base);
++  game.control_packet(marked_packet(3));
++  gt4::hshifter::consume_control_packet(game.ram.data(), game.ram.size(), Game::input);
++  gt4::hshifter::before_drivetrain(game.ram.data(), game.ram.size(), Game::other_car);
++  check(game.get<std::uint8_t>(Game::other_car + 0x624u) == 3,
++        "a replay's first directive survives allocation of a new player Automobile");
++
++  Game injected;
++  gt4::hshifter::sample(false, 0, 1, true);
++  gt4::hshifter::note_race_update(injected.ram.data(), injected.ram.size(), Game::base);
++  injected.control_packet(marked_packet(3));
++  injected.unchanged([&] {
++    gt4::hshifter::consume_control_packet(injected.ram.data(), injected.ram.size(), Game::input);
++    gt4::hshifter::before_drivetrain(injected.ram.data(), injected.ram.size(), Game::automobile);
++    check(gt4::hshifter::writer_target(injected.ram.data(), injected.ram.size(), Game::automobile,
++                                     0x123456789ABCDEF0ull) == 0x123456789ABCDEF0ull,
++          "a tagged live packet cannot bypass the stable host annotation step");
++  }, "unprepared live metadata grants no control or packet writes");
++
++  Game retry;
++  retry.record_packet(5, 10);
++  retry.record_packet(5, 11);
++  retry.put<std::uint32_t>(Game::input + 0x11Cu, 0);
++  check(retry.record_packet(5, 12)[3] == 6,
++        "reusing race pointers with a reset recorder cannot record the old stable host gate");
++  check(retry.record_packet(5, 13)[3] == 6, "retry requires a fresh first host sample");
++  check(retry.record_packet(5, 14)[3] == 12, "retry resumes after two fresh host samples");
++}
 +#endif
 +
 +}  // namespace
@@ -1592,6 +2006,18 @@ index 00000000..8f939e02
 +  Game game;
 +  check(!gt4::hshifter::enabled(), "Spec II cannot enable the v2.00 mod");
 +  game.unchanged([&] { game.tick(4, 1); game.tick(4, 2); }, "Spec II RAM stays identical");
++  game.run_mode(2);
++  Game::Packet fake{};
++  fake[3] = 12;
++  const std::array<std::uint8_t, 6> metadata{'G', 'T', '4', 'H', 1, 4};
++  std::copy(metadata.begin(), metadata.end(), fake.begin() + 22);
++  game.control_packet(fake);
++  game.unchanged([&] {
++    game.tick(4, 3);
++    check(gt4::hshifter::writer_target(game.ram.data(), game.ram.size(), Game::automobile,
++                                     0x123456789ABCDEF0ull) == 0x123456789ABCDEF0ull,
++          "Spec II ignores even apparently valid replay metadata");
++  }, "Spec II metadata decoder stays fully inactive");
 +#else
 +  direct_gears_and_writer();
 +  disabled_identity();
@@ -1602,6 +2028,11 @@ index 00000000..8f939e02
 +  neutral_reverse_and_limits();
 +  ordinary_manual_transmissions();
 +  original_race_control_guards();
++  recorded_direct_gears();
++  packet_lifetime_and_prefix();
++  replay_identity_and_malformed_packets();
++  replay_transition_and_original_guards();
++  packet_context_reuse_and_live_authority();
 +#endif
 +  std::printf("hshifter fixture: %u checks passed\n", checks);
 +}
@@ -1909,10 +2340,10 @@ index be1dd32c..feea53fd 100644
      test_identity();
 diff --git a/scripts/hshifter_units.py b/scripts/hshifter_units.py
 new file mode 100644
-index 00000000..eb911d32
+index 00000000..05b7cad7
 --- /dev/null
 +++ b/scripts/hshifter_units.py
-@@ -0,0 +1,117 @@
+@@ -0,0 +1,121 @@
 +"""Derive opt-in direct-gear hooks from the verified USA v2.00 release units.
 +
 +No guest code is distributed by this script. Removing the host insertions must
@@ -1936,6 +2367,10 @@ index 00000000..eb911d32
 +    },
 +    "unit_00A2.cpp": {
 +        b"L_00389638:\n": b"    ::gt4::hshifter::note_race_update(g_ram, kRamSize, c.r[4].w[0]);\n",
++    },
++    "unit_00C9.cpp": {
++        b"L_00426DE0:\n": b"    ::gt4::hshifter::record_control_packet(g_ram, kRamSize, c.r[16].w[0]);\n",
++        b"L_00426DFC:\n": b"    ::gt4::hshifter::consume_control_packet(g_ram, kRamSize, c.r[16].w[0]);\n",
 +    },
 +}
 +
@@ -2032,10 +2467,10 @@ index 00000000..eb911d32
 +    main()
 diff --git a/tests/python/test_hshifter_units.py b/tests/python/test_hshifter_units.py
 new file mode 100644
-index 00000000..cc9225f4
+index 00000000..44b960ea
 --- /dev/null
 +++ b/tests/python/test_hshifter_units.py
-@@ -0,0 +1,69 @@
+@@ -0,0 +1,81 @@
 +"""The direct-gear derivative must preserve every byte outside verified hooks."""
 +import importlib.util
 +import json
@@ -2064,7 +2499,7 @@ index 00000000..cc9225f4
 +            units.inventory_digest(units.inventory(self.source))}}))
 +        self.output = self.root / "derived"
 +
-+    def test_round_trip_preserves_input_and_changes_only_three_hook_units(self):
++    def test_round_trip_preserves_input_and_changes_only_four_hook_units(self):
 +        original = {p.name: p.read_bytes() for p in self.source.iterdir()}
 +        receipt = units.prepare(self.source, self.output, self.manifest)
 +        self.assertEqual(receipt["hook_units"], sorted(units.SITES))
@@ -2072,6 +2507,18 @@ index 00000000..cc9225f4
 +                         receipt["output_inventory_sha256"])
 +        self.assertEqual(original, {p.name: p.read_bytes() for p in self.source.iterdir()})
 +        self.assertEqual((self.source / "units.hpp").read_bytes(), (self.output / "units.hpp").read_bytes())
++        for name, sites in units.SITES.items():
++            restored = (self.output / name).read_bytes().replace(units.HEADER, b"", 1)
++            for label, call in sites.items():
++                self.assertEqual(restored.count(label + call), 1)
++                restored = restored.replace(label + call, label, 1)
++            self.assertEqual(restored, original[name])
++
++    def test_replay_hooks_bracket_native_packet_record_and_copy(self):
++        sites = units.SITES["unit_00C9.cpp"]
++        self.assertEqual(set(sites), {b"L_00426DE0:\n", b"L_00426DFC:\n"})
++        self.assertIn(b"record_control_packet", sites[b"L_00426DE0:\n"])
++        self.assertIn(b"consume_control_packet", sites[b"L_00426DFC:\n"])
 +
 +    def test_tampered_output_is_rejected(self):
 +        units.prepare(self.source, self.output, self.manifest)

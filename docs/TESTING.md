@@ -146,5 +146,31 @@ Una lectura del estado real mostró `Automobile + 0x56B = 1`, con las otras inhi
 solo utiliza la caja configurada si `+0x56A != 1` y `+0x56B == 0`; se aplica ahora ese mismo contrato. La ruta original
 de la primera línea de control libera el estado 1, mientras la detección de meta escribe el estado 5 antes de `raceEnd`.
 Las regresiones nuevas cubren el modo especial 1 y los estados 1–8 del conductor con las otras inhibiciones en cero.
-La segunda corrección está compilada y sus pruebas nativas pasan. Falta comprobarla físicamente; la confirmación anterior
-no certifica todavía salida, llegada, reversa ni continuidad completa de pedales y FFB.
+El usuario confirmó que la segunda corrección funciona excelente. Después informó que las repeticiones de carreras
+con H toman otra trayectoria o chocan, por lo que esa aceptación no certifica todavía la fidelidad del replay.
+
+### Registro de las marchas H en repeticiones
+
+La primera etapa aplicaba marcha y embrague fuera del paquete de controles que GT4 graba; además suprimía las paletas
+secuenciales. La reproducción volvía a simular la carrera sin las órdenes directas. Se añaden dos puntos en
+`RaceInput::getAutomobileControl`: uno antes del grabador nativo y otro antes de entregar el paquete al consumidor.
+La intención estable se conserva por paquete tanto en conducción como en reproducción, con identificación y versión.
+Una repetición marcada puede reproducirse con H apagado y sin volante; una repetición original sin marcador conserva
+el control original. Los bloqueos de salida y meta siguen activos.
+
+- Pasaron 24 pruebas Python de la receta y 6 del generador de unidades.
+- Pasaron `native_hshifter` y `native_wheel`; el controlador comprueba 3.569 condiciones, incluidas reproducción con H
+  apagado, metadatos inválidos, nueva instancia del coche, reinicio y autoridad exclusiva de la muestra live preparada.
+- La fixture compilada para Spec II pasó 32 comprobaciones: permanece inactiva incluso ante un paquete con marcador H.
+- La derivación verifica cinco inserciones en cuatro unidades y conserva íntegro el inventario original fijado.
+- Una comprobación privada ejecutó el compresor y descompresor originales, enlazados desde las unidades verificadas,
+  sobre 397 cuadros de prefijos de cuatro/seis bytes, marchas, neutral, reversa y ausencia de orden. Pasaron 2.396
+  comprobaciones; el flujo comprimido de esa secuencia ocupó 95 bytes.
+- La misma comprobación integró el módulo H real con ese codec y un productor que borra el paquete cada cuadro.
+  Reprodujo otros 397 cuadros con H apagado y sin foco en el volante: coincidieron marcha, estado/acoplamiento del
+  embrague y argumento del escritor. Ese flujo ocupó 152 bytes. Se corrigió la conservación de la cola inactiva porque
+  el codec mantiene esos bytes al decodificar y los usa como base de sus diferencias.
+
+Estas pruebas no ejecutan la dinámica completa del coche ni certifican su trayectoria. Falta conducir una carrera
+nueva con este binario y ver su repetición completa. Las repeticiones H anteriores carecen de la información perdida;
+no pueden repararse a partir de esos datos. Los fantasmas usan un grabador distinto y quedan fuera de esta validación.

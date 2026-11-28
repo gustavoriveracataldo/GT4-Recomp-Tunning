@@ -50,12 +50,13 @@ if stage=='build.py':
  shaders={}
  for name in ['upload','copy_read','copy_write','load_clut','display','raster','resolve','snapshot','decode']:
   path=directory/(name+'.spv');path.write_bytes(('fixture '+name).encode());shaders[path.name]=identity(path)
- receipt={'schema_version':1,'variant':'fixed','features':['direct-h-shifter-v1'],'binary':identity(binary),'core':identity(core),'elf':identity(elf),
+ receipt={'schema_version':1,'variant':'fixed','features':['direct-h-shifter-v1','direct-h-shifter-replay-v1'],'binary':identity(binary),'core':identity(core),'elf':identity(elf),
           'iso':{**identity(iso),'mtime_ns':s.st_mtime_ns},'source':{'head':lock['gt4']['revision'],'locked_source':lock['gt4'],
           'lock_sha256':hashlib.sha256(json.dumps(lock,sort_keys=True).encode()).hexdigest()},'sdk':lock['sdk'],
           'shaders':{'directory':str(directory),'files':shaders}}
  if control.get('tamper_receipt'):receipt['binary']['sha256']='0'*64
  if control.get('legacy_runtime'):receipt['features']=[]
+ if control.get('missing_replay'):receipt['features']=['direct-h-shifter-v1']
  (work/'artifacts/fixed/build-receipt.json').write_text(json.dumps(receipt))
 '''
 
@@ -106,6 +107,7 @@ class RuntimePreparationTests(unittest.TestCase):
         self.assertEqual((game / "lib/libSDL3.so.0").read_bytes(), b"fixture SDL runtime")
         self.assertEqual((game / "lib/SDL3-LICENSE.txt").read_bytes(), b"fixture SDL license")
         self.assertIn("direct-h-shifter-v1", json.loads((game / "tunning-runtime.json").read_text())["features"])
+        self.assertIn("direct-h-shifter-replay-v1", json.loads((game / "tunning-runtime.json").read_text())["features"])
         self.assertEqual(self.saved.read_bytes(), b"keep this native save")
         self.assertEqual([item["step"] for item in self.events if item["event"] == "step"], [1, 2, 3])
         self.assertEqual(self.events[-1], {"event": "done", "game_dir": str(game), "cached": False})
@@ -162,6 +164,12 @@ class RuntimePreparationTests(unittest.TestCase):
 
     def test_bad_build_receipt_never_becomes_active(self):
         (self.resources / "control.json").write_text(json.dumps({"tamper_receipt": True}))
+        with self.assertRaises(helper.BuildError):
+            self.builder().build()
+        self.assertFalse((self.data / "tuning-build/active-runtime.json").exists())
+
+    def test_runtime_without_h_replay_support_never_becomes_active(self):
+        (self.resources / "control.json").write_text(json.dumps({"missing_replay": True}))
         with self.assertRaises(helper.BuildError):
             self.builder().build()
         self.assertFalse((self.data / "tuning-build/active-runtime.json").exists())
