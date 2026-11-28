@@ -5,10 +5,10 @@ esa biblioteca no se obtiene de un EXE distribuido. Tampoco hace decompilación 
 
 Para el AppImage con la instalación integrada en el launcher original, consulta también [RELEASE](RELEASE.md).
 La receta manual de este documento sigue disponible para desarrolladores.
-La rama experimental también deriva ocho inserciones AOT en seis unidades para el cambio en H, sus repeticiones,
+La receta también deriva ocho inserciones AOT en seis unidades para el cambio en H, sus repeticiones,
 el embrague manual y su indicador de marcha, manteniendo intacto el inventario original de unidades. Los parches cuarto a séptimo de
 `sources.lock.json` contienen esos mods. Sus límites se describen en [H_SHIFTER](H_SHIFTER.md) y [CLUTCH](CLUTCH.md);
-el release v0.1.0 no los contiene.
+están incluidos en el release 1.3.0-T0.2 y se activan de forma opcional en Wheel.
 
 ## Fuentes fijadas
 
@@ -51,6 +51,10 @@ los archivos nuevos de los parches y permite detectar cambios posteriores.
    tuning-release-units
    ```
 
+   Después, `scripts/hshifter_units.py` deriva `private/tuning-hshifter-units` desde las unidades verificadas y guarda
+   su recibo. Sus ocho inserciones en seis unidades habilitan H, embrague manual, repeticiones e indicador de marcha.
+   CMake comprueba esa derivación mediante `GT4_LINUX_HSHIFTER_UNITS`; las unidades originales permanecen intactas.
+
 6. Copia los nueve shaders antiguos desde el AppImage público verificado y los comprueba contra los pines slice114.
    No toma archivos de una instalación particular. Como alternativa de investigación, el productor público
    `tools/wgsl_spirv` permite generarlos desde `runtime/src/gs/gpu/gs.wgsl` del donante, usando Cargo con `--locked`;
@@ -61,6 +65,8 @@ los archivos nuevos de los parches y permite detectar cambios posteriores.
    ninguna del original. Compila `gt4_linux_window` en Release, sin PGO ni LTO.
 9. `scripts/package.py` copia la interfaz del AppImage a un AppDir privado y sustituye el GT4 v2.00 y su SDL. Crea un
    perfil independiente con un recibo schema 3 y configuración schema 9. No copia partidas de nadie por defecto.
+   Esa interfaz es la referencia rc15; los ajustes H y embrague en Wheel requieren el launcher Tuning del release
+   o su construcción descrita en [RELEASE](RELEASE.md).
 10. `scripts/launch.py` verifica el inventario del paquete y la ISO enlazada. Usa GTK/WebKit del host; al iniciar el
     juego, el launcher antepone `game/lib` y carga la SDL local. Los logs de ejecución permanecen dentro de `.work/`.
 

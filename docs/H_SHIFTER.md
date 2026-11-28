@@ -5,8 +5,8 @@ sección **Wheel** del launcher. El modo permanece desactivado hasta que se asig
 El embrague sigue siendo automático salvo que se active por separado **Manual clutch**. El pedal progresivo,
 sus requisitos y su alcance se describen en [CLUTCH](CLUTCH.md).
 
-El release público v0.1.0 todavía no contiene este trabajo. La rama de desarrollo utiliza un launcher y un juego
-nuevos juntos, con un perfil de prueba separado. Una interfaz nueva no debe escribir su configuración sobre un
+El release 1.3.0-T0.2 incluye este trabajo y utiliza un launcher y un juego compatibles juntos.
+La validación del usuario se realizó con un perfil de prueba separado. Una interfaz nueva no debe escribir su configuración sobre un
 runtime anterior: el launcher actual comprueba las capacidades `direct-h-shifter-v1` y `manual-clutch-v1`
 antes de considerar instalado el juego. El preparador también exige `direct-h-shifter-replay-v1`.
 

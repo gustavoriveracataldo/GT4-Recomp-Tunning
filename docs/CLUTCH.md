@@ -1,8 +1,8 @@
 # Embrague manual experimental
 
-La rama de desarrollo añade un embrague de fricción progresivo para el cambio en H de GT4 NTSC-U v2.00.
+Tuning 0.2 añade un embrague de fricción progresivo para el cambio en H de GT4 NTSC-U v2.00.
 Se configura en **Wheel**, usa la calibración existente de **Clutch** y permanece desactivado por defecto.
-No forma parte del release público v0.1.0. El usuario confirmó que el pedal funciona perfectamente en la prueba
+Está incluido en el release 1.3.0-T0.2. El usuario confirmó que el pedal funciona perfectamente en la prueba
 privada de Bazzite. También confirmó que la capacidad corregida elimina la demora al volver a acelerar, conserva
 el acople gradual y reproduce correctamente una carrera nueva. Esta aceptación corresponde al candidato privado
 probado con su G29 y RX-7; no certifica todos los coches o modos de GT4.

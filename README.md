@@ -2,9 +2,9 @@
 
 **Para Linux x86-64. Probado en Bazzite 45, KDE Plasma/Wayland, Logitech G29 y NVIDIA RTX 3070 Ti.**
 
-La versión de desarrollo es **1.3.0-T0.2 (Tuning 0.2)**: añade cambio en H, embrague manual progresivo,
+La versión de prueba es **1.3.0-T0.2 (Tuning 0.2)**: añade cambio en H, embrague manual progresivo,
 repeticiones compatibles y una portada actualizada en inglés. Hecha por Moesuito y modificada por Guzz.
-Consulta las [notas de Tuning 0.2](docs/release-notes/1.3.0-T0.2.md). El release publicado enlazado abajo sigue siendo v0.1.0.
+Consulta las [notas de Tuning 0.2](docs/release-notes/1.3.0-T0.2.md).
 
 Receta para construir y ejecutar GT4Recomp de forma nativa en Linux, con el arreglo de alarmas IOP del volante,
 una SDL con correcciones para el G29 y el launcher gráfico. No requiere Wine ni Proton.
@@ -15,10 +15,10 @@ de GT4Recomp: se basa en el port Linux de [escarneiro](https://github.com/escarn
 
 ## Descargar y usar el launcher
 
-El [release para Linux, v0.1.0](https://github.com/gustavoriveracataldo/GT4-Recomp-Tunning/releases/tag/v0.1.0)
+El [release para Linux, 1.3.0-T0.2](https://github.com/gustavoriveracataldo/GT4-Recomp-Tunning/releases/tag/v1.3.0-T0.2)
 usa **el mismo launcher gráfico de GT4Recomp**, con la preparación del programa corregido integrada en su botón de instalación.
 
-1. Descarga **GT4-Recomp-Tunning-0.1.0-x86_64.AppImage** desde los archivos del release.
+1. Descarga [**GT4-Recomp-Tunning-1.3.0-T0.2-x86_64.AppImage**](https://github.com/gustavoriveracataldo/GT4-Recomp-Tunning/releases/download/v1.3.0-T0.2/GT4-Recomp-Tunning-1.3.0-T0.2-x86_64.AppImage).
 2. Permite su ejecución desde **Propiedades → Permisos** del gestor de archivos y ábrelo.
 3. En el launcher, pulsa **Install**, elige tu ISO compatible y continúa la preparación.
 4. La primera vez se descargarán los componentes y se construirá el programa corregido. El launcher muestra el progreso;
@@ -41,12 +41,14 @@ ni se cambian permisos USB automáticamente. Otras distribuciones pueden necesit
 
 - Compilación nativa de **Gran Turismo 4 NTSC-U, SCUS-97328, con el CORE de v2.00**.
 - Launcher, dirección, acelerador, freno y Force Feedback real con G29 en el equipo Bazzite indicado.
+- Cambio directo en H, embrague manual gradual, respuesta al acelerador, indicador de marcha y una repetición nueva,
+  comprobados con G29 y Mazda RX-7. Se configuran en **Wheel** y permanecen desactivados por defecto.
 - Parche del [PR #250 de Ian Bertolucci](https://github.com/moesuito/gt4-staticrecomp/pull/250): elimina alarmas IOP
   canceladas que se acumulaban y podían encarecer el trabajo del procesador IOP.
 - SDL local con inicialización correcta de los ejes del G29 y corrección de fuerzas continuas.
 - Perfiles y partidas separados de una instalación anterior de Windows/Proton.
 
-Las pruebas físicas fueron cortas: aproximadamente tres carreras en la base y una sesión satisfactoria con la versión
+La comparación física de rendimiento fue corta: aproximadamente tres carreras en la base y una sesión satisfactoria con la versión
 corregida. Se registraron 8 min 36 s y 7 min 41 s de intervalos, respectivamente. **No se completó la comparación de
 30 minutos y cinco carreras por versión**, ni se reprodujo la caída progresiva en la base Linux. No se presenta como
 una solución del lag prolongado ya certificada. Los resultados y sus límites están en [TESTING](docs/TESTING.md).
@@ -109,6 +111,9 @@ python3 scripts/package.py --g29
 el dispositivo en el launcher. Si el perfil ya tiene `wheel.toml`, su configuración se conserva: no repitas `--g29`;
 modifica lo necesario en la página del volante.
 
+Esta ruta con `package.py` conserva la interfaz rc15 del AppImage de referencia. Para configurar H y embrague manual
+en Wheel, usa el AppImage Tuning 0.2 de la descarga principal o construye el launcher Tuning siguiendo [RELEASE](docs/RELEASE.md).
+
 El launcher debe mostrar GT4 preparado. Pulsa **Play**. En la primera partida sin tarjeta importada aparecerán las
 pantallas normales de creación/formateo de datos. El launcher y el juego son nativos; no fuerces Proton para ejecutarlos.
 
@@ -166,11 +171,11 @@ El G29 nativo probado expone estos ejes:
 | Acelerador | `axis:2` | Invertido |
 | Freno | `axis:3` | Invertido |
 
-El Driving Force Pro virtual no aporta un canal de embrague manual. La rama experimental añade selección directa en H
+El Driving Force Pro virtual no aporta un canal de embrague manual. Tuning 0.2 añade selección directa en H
 y un mod de embrague progresivo que usa el eje calibrado del pedal. Ambos se configuran en **Wheel** y permanecen
 desactivados por defecto; H conserva el embrague automático mientras no se active **Manual clutch**.
-El release v0.1.0 aún no incluye esos mods. Consulta [H_SHIFTER](docs/H_SHIFTER.md) y [CLUTCH](docs/CLUTCH.md)
-para requisitos, límites y pruebas con launcher y runtime nuevos juntos.
+El release 1.3.0-T0.2 incluye esos mods experimentales. Consulta [H_SHIFTER](docs/H_SHIFTER.md) y [CLUTCH](docs/CLUTCH.md)
+para requisitos, límites y pruebas con launcher y runtime compatibles juntos.
 
 El FFB se mantiene activado. Comprueba fuerzas en curvas y pianos: notar solo el muelle de centrado no demuestra que
 las fuerzas del juego funcionen. La biblioteca corregida se carga desde el paquete local, sin reemplazar la SDL del
