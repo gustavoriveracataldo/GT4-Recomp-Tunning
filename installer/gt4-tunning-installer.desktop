@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=GT4 Recomp Tunning
+Comment=GT4Recomp for Linux with integrated ISO preparation
+Comment[es]=GT4Recomp para Linux con preparación de ISO integrada
+Exec=AppRun
+Icon=gt4-tunning-installer
+Terminal=false
+Categories=Game;

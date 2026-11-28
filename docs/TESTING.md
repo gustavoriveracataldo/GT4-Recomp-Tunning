@@ -83,3 +83,32 @@ informes periódicos.
 
 Registrar controles, fuerzas reales, menú y guardado/carga, tiempos IOP/CoreGS/GPU, cuadros omitidos y memoria cuando
 estén disponibles. Si ninguna base reproduce el problema, el resultado para el lag original continúa siendo inconcluso.
+
+## Launcher con preparación integrada (28 de noviembre de 2026)
+
+El launcher nativo se reconstruyó desde el mismo port Linux, con un tercer parche que conecta su instalación de ISO
+al preparador local. Se conservan la interfaz y los perfiles originales del launcher; no se añade un asistente separado.
+
+- La compilación genérica del launcher pasó con Rust 1.92.0 y las dependencias GTK/WebKit en el contenedor de desarrollo.
+- Pasaron cuatro pruebas Rust focalizadas del puente: protocolo, validación de rutas/programa, errores y cancelación.
+- Pasaron 22 pruebas Python de automatización, preparación, caché, cancelación, persistencia y compatibilidad de argumentos.
+- El paquete AppImage montó y abrió la interfaz en Bazzite/Wayland. Su comprobación `--check` verificó recursos,
+  persistencia y dependencias del host.
+- El empaquetado prueba el preparador incluido con los argumentos que utiliza el launcher, antes de generar el AppImage.
+- La prueba con ISO real completó las 719 tareas de compilación. Detectó una diferencia en el recibo de la licencia SDL
+  (contiene SHA-256, sin tamaño); se corrigió el ensamblado y se añadió la regresión con ese formato y una licencia alterada.
+- Se recuperó ese intento sin recompilar, verificando de nuevo las fuentes, la ISO y los doce archivos del runtime.
+  Después el launcher completó CoreGS 2 con código 0 y abrió el juego con Play; la sesión terminó con NormalClose.
+  Los mapas de proceso confirmaron la SDL privada del juego y su registro detectó el G29 con fuerzas constantes,
+  muelle, amortiguación y fricción disponibles. Estos registros no sustituyen la percepción física de las fuerzas.
+- La comprobación gráfica también usa ahora la carpeta de bibliotecas privada. Pasó la prueba Rust del orden de
+  búsqueda de bibliotecas, que se reutiliza tanto para esa comprobación como para las sesiones normales.
+
+La suite Rust completa de `gt4l-core` no se declara toda correcta: pasaron 294 de 296 pruebas. Los dos fallos pertenecen
+a supuestos Windows ya presentes (ruta `C:/Program Files` y protección de tokens por DPAPI), fuera del parche Tunning.
+La función RetroAchievements que requiere esa protección no queda validada para Linux por esta receta.
+
+La comprobación física anterior de carreras/FFB sigue teniendo los límites descritos arriba. Abrir la interfaz o
+comprobar la ISO por sí solo no certifica que se haya construido el programa, que funcionen las fuerzas bajo carga
+ni que se haya eliminado el lag tras sesiones largas. La instalación integrada requiere completar el programa y la
+comprobación CoreGS antes de habilitar Play.

@@ -3,6 +3,9 @@
 Esta receta reconstruye GT4 NTSC-U con el CORE v2.00. No necesita la biblioteca privada `ps2game.lib` de Windows;
 esa biblioteca no se obtiene de un EXE distribuido. Tampoco hace decompilación al código fuente original del juego.
 
+Para el AppImage con la instalación integrada en el launcher original, consulta también [RELEASE](RELEASE.md).
+La receta manual de este documento sigue disponible para desarrolladores.
+
 ## Fuentes fijadas
 
 `sources.lock.json` es la autoridad para las URL, revisiones y hashes. Identidades de esta receta:

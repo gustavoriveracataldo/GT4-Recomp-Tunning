@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -euo pipefail
+resource_root="${APPDIR:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)}"
+unset PYTHONHOME PYTHONPATH LD_PRELOAD LD_LIBRARY_PATH GTK_PATH GTK_EXE_PREFIX GTK_DATA_PREFIX
+if ! command -v python3 >/dev/null || ! python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3,11) else 1)'; then
+    message='GT4 Recomp Tunning necesita Python 3.11 o posterior en Linux. Está disponible en el Bazzite 45 probado.'
+    if command -v kdialog >/dev/null; then kdialog --error "$message"; elif command -v zenity >/dev/null; then zenity --error --text="$message"; fi
+    exit 1
+fi
+exec python3 "$resource_root/scripts/launcher_bootstrap.py" --resources "$resource_root" "$@"

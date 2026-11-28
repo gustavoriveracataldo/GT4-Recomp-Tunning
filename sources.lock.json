@@ -11,6 +11,10 @@
       {
         "path": "patches/gt4/0002-linux-runtime-selection.patch",
         "sha256": "07f8c48248f6ca6b90b116c264dd187edc383feab09fb7d5572a7a37b7d1a372"
+      },
+      {
+        "path": "patches/gt4/0003-native-launcher-local-build.patch",
+        "sha256": "b0fc9d51e99e138f2479212efe6a3b46a6ceff2b4359ec5ce672dc61be3ae2fb"
       }
     ]
   },

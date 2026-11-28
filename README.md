@@ -9,6 +9,30 @@ Este repositorio reúne automatización, parches y versiones exactas de las fuen
 de GT4Recomp: se basa en el port Linux de [escarneiro](https://github.com/escarneiro/gt4-staticrecomp), derivado de
 [GT4Recomp](https://github.com/moesuito/gt4-staticrecomp). Los autores originales conservan su atribución.
 
+## Descargar y usar el launcher
+
+El [release para Linux, v0.1.0](https://github.com/gustavoriveracataldo/GT4-Recomp-Tunning/releases/tag/v0.1.0)
+usa **el mismo launcher gráfico de GT4Recomp**, con la preparación del programa corregido integrada en su botón de instalación.
+
+1. Descarga **GT4-Recomp-Tunning-0.1.0-x86_64.AppImage** desde los archivos del release.
+2. Permite su ejecución desde **Propiedades → Permisos** del gestor de archivos y ábrelo.
+3. En el launcher, pulsa **Install**, elige tu ISO compatible y continúa la preparación.
+4. La primera vez se descargarán los componentes y se construirá el programa corregido. El launcher muestra el progreso;
+   cuando todo esté listo podrás usar **Play**.
+
+No necesitas clonar este repositorio, abrir una terminal ni escribir comandos. La primera preparación requiere Internet,
+descarga varios GB y puede tardar; no es una descarga instantánea de un juego listo para redistribuir. Tu ISO no se incluye
+ni se sube a ningún servidor. El release contiene el launcher y la receta; el programa con código del juego se construye
+localmente a partir de tu copia.
+
+Se crea un acceso **GT4 Recomp Tunning** en el menú de aplicaciones. El launcher y sus datos quedan en una ubicación
+persistente del usuario; no necesitas conservar el AppImage de Descargas. Una instalación previa en Steam/Proton permanece
+intacta. El `.tar.gz` del release ofrece la misma aplicación para extraer y abrir `AppRun` si no puedes usar AppImage.
+
+La versión está dirigida al **Bazzite 45 probado**. El sistema necesita Python 3.11+, Git, Curl, Podman rootless y
+GTK3/WebKitGTK 4.1; esos componentes estaban disponibles en el equipo de prueba. No se instalan paquetes del sistema
+ni se cambian permisos USB automáticamente. Otras distribuciones pueden necesitar dependencias adicionales.
+
 ## Qué funciona y qué se probó
 
 - Compilación nativa de **Gran Turismo 4 NTSC-U, SCUS-97328, con el CORE de v2.00**.
@@ -44,7 +68,10 @@ paquetes del sistema ni modifica permisos USB. Antes de empezar, esas herramient
 En el equipo probado también estaba instalado `oversteer-udev`; el acceso al G29 puede depender de las reglas de tu
 propia distribución. No hace falta ejecutar el juego como root.
 
-## Instalación y compilación
+## Construcción manual desde fuentes (opcional)
+
+<details>
+<summary>Mostrar instrucciones avanzadas</summary>
 
 Cierra cualquier GT4Recomp abierto antes de preparar el launcher. Desde una terminal:
 
@@ -95,9 +122,14 @@ La receta completa y las versiones están en [BUILD](docs/BUILD.md) y [sources.l
 no se cambian para aceptar entradas diferentes. El build es **Release sin PGO/LTO**; no equivale a la distribución
 optimizada del upstream.
 
+</details>
+
 ## Partidas y configuración
 
-Cada variante usa su propio perfil persistente:
+El release gráfico conserva su perfil bajo `~/.local/share/gt4-recomp-tunning/profile/data-home/GT4Recomp/`
+(o la ubicación equivalente de `XDG_DATA_HOME`). El runtime corregido se prepara bajo su carpeta `data/tuning-build/`.
+
+En la construcción manual, cada variante usa este perfil persistente:
 
 ```text
 .work/profiles/fixed/data-home/GT4Recomp/
@@ -139,7 +171,11 @@ sistema. Si no aparece el volante, comprueba conexión, modo PS3 y permisos de a
 
 ## Uso desde Steam
 
-Puedes crear un acceso **nuevo** al archivo `ejecutar.sh`, con el directorio del repositorio como carpeta de inicio,
+Con el release, puedes añadir el **AppImage como juego externo** y dejar desactivada la compatibilidad forzada con
+Proton. Si Steam apunta al AppImage, conserva ese archivo en la misma ubicación; el acceso del menú de aplicaciones
+usa la copia persistente del launcher y no depende de la descarga.
+
+Con la construcción manual, puedes crear un acceso **nuevo** al archivo `ejecutar.sh`, con el directorio del repositorio como carpeta de inicio,
 y dejar desactivada la compatibilidad forzada con Proton. El script debe conservar permiso de ejecución.
 Un acceso anterior que apunte a `gt4.exe` seguirá usando la versión Windows: publicar este repositorio o compilarlo
 no modifica ese acceso. Esta receta no edita automáticamente los accesos de Steam.

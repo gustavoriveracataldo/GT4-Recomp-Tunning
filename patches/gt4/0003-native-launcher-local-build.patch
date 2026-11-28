@@ -1,0 +1,615 @@
+diff --git a/launcher/crates/gt4l-platform/src/game.rs b/launcher/crates/gt4l-platform/src/game.rs
+index c303ad0..a80d4ca 100644
+--- a/launcher/crates/gt4l-platform/src/game.rs
++++ b/launcher/crates/gt4l-platform/src/game.rs
+@@ -139,6 +139,14 @@ fn prepare_shaders_once(
+     for (name, value) in &plan.environment {
+         command.env(name, value);
+     }
++    if gt4l_core::build_kind::APPIMAGE {
++        // Shader preparation needs the same private SDL as the game session.
++        if let Some(folder) = plan.program.parent().map(|game| game.join("lib")) {
++            if let Some(value) = gt4l_core::launch::game_library_path(&folder, std::env::var_os("LD_LIBRARY_PATH").as_deref()) {
++                command.env("LD_LIBRARY_PATH", value);
++            }
++        }
++    }
+     #[cfg(windows)]
+     {
+         use std::os::windows::process::CommandExt;
+diff --git a/launcher/crates/gt4l-tauri/src/commands.rs b/launcher/crates/gt4l-tauri/src/commands.rs
+index 4f669a5..32a5be9 100644
+--- a/launcher/crates/gt4l-tauri/src/commands.rs
++++ b/launcher/crates/gt4l-tauri/src/commands.rs
+@@ -160,10 +160,22 @@ pub fn app_state_of(state: &AppState) -> Value {
+         .map(|name| name.to_string_lossy().into_owned())
+         .unwrap_or_default();
+     let run = &state.setup_run;
++    // A prepared ISO is not a successful first-run build. Keep a helper failure visible even if an older program remains.
++    let tuning_problem = if crate::tuning_builder::enabled() {
++        match &state.setup_outcome {
++            SetupOutcome::Refused(message) => Some(("wrong_disc", message.clone())),
++            SetupOutcome::Failed(message) => Some(("failed", message.clone())),
++            _ => None,
++        }
++    } else {
++        None
++    };
+     let (screen, problem, disc_name) = if visual_ready() {
+         ("done", String::new(), setup::game_disc_name(&GT4, "2.00", ""))
+     } else if state.setup_busy {
+         ("checking", String::new(), chosen_name)
++    } else if let Some((screen, message)) = tuning_problem {
++        (screen, message, chosen_name)
+     } else if let Installed::Ready { version, .. } = &installed {
+         ("done", String::new(), installed_disc_name(state, subject, version))
+     } else {
+diff --git a/launcher/crates/gt4l-tauri/src/main.rs b/launcher/crates/gt4l-tauri/src/main.rs
+index 5db3368..e10f3b4 100644
+--- a/launcher/crates/gt4l-tauri/src/main.rs
++++ b/launcher/crates/gt4l-tauri/src/main.rs
+@@ -19,6 +19,7 @@ mod saves;
+ mod log_bundle;
+ mod session_log;
+ mod setup;
++mod tuning_builder;
+ mod state;
+ mod tray;
+ mod updates;
+diff --git a/launcher/crates/gt4l-tauri/src/setup.rs b/launcher/crates/gt4l-tauri/src/setup.rs
+index 24d7d8a..5023ad7 100644
+--- a/launcher/crates/gt4l-tauri/src/setup.rs
++++ b/launcher/crates/gt4l-tauri/src/setup.rs
+@@ -217,6 +217,11 @@ pub fn choose_disc_path_for(shared: &Shared, path: &Path, requested: Option<&str
+             };
+             let summary = found.summary;
+             let mut state = lock(shared);
++            if crate::tuning_builder::enabled() && game.id != GT4.id {
++                let message = messages::text("setup.tuning_gt4_only", state::language_of(&state)).to_string();
++                state.setup_outcome = SetupOutcome::Refused(message.clone());
++                return Err(message);
++            }
+             // The image stays here, and the game must be able to open it here (decision 0075).
+             if gt4l_platform::disk::game_readable_path(path).is_none() {
+                 let message: String = messages::text("setup.path_not_readable", state::current_language()).into();
+@@ -331,6 +336,11 @@ pub fn start_with(
+         let Some(game) = identified_game.or(state.setup_game) else {
+             return Err(messages::text("setup.choose_first", state::current_language()).into());
+         };
++        if crate::tuning_builder::enabled() && game.id != GT4.id {
++            let message = messages::text("setup.tuning_gt4_only", state::language_of(&state)).to_string();
++            state.setup_outcome = SetupOutcome::Refused(message.clone());
++            return Err(message);
++        }
+         state.setup_game = Some(game);
+         let installed_before = state.installed_games();
+         state.setup_busy = true;
+@@ -437,7 +447,54 @@ pub fn start_with(
+             state::log(&dirs, "disc is accepted as a Spec II 1.10 variant: its game code (executable and IOP modules) is 1.10's but the image hash is not pinned");
+         }
+ 
++        let previous_game_dir = lock(&shared).config.dev_game_dir.clone();
++        if let Some(helper) = crate::tuning_builder::configured_helper() {
++            {
++                let mut state = lock(&shared);
++                state.setup_run.step = "building".into();
++                state.setup_run.fraction = 0.0;
++            }
++            notify("setup-progress", json!({ "step": "building", "percent": 0 }));
++            let progress_shared = shared.clone();
++            let progress_notify = notify.clone();
++            let built = crate::tuning_builder::run(&helper, &disc, dirs.root(), &cancel, &mut |progress| {
++                match progress {
++                    crate::tuning_builder::Progress::Step { fraction, message } => {
++                        {
++                            let mut state = lock(&progress_shared);
++                            state.setup_run.step = "building".into();
++                            state.setup_run.fraction = fraction;
++                        }
++                        if !message.is_empty() {
++                            state::log(&dirs, &format!("program preparation: {message}"));
++                        }
++                        progress_notify("setup-progress", json!({ "step": "building", "percent": (fraction * 100.0) as u32 }));
++                    }
++                    crate::tuning_builder::Progress::Log(message) => state::log(&dirs, &format!("program preparation: {message}")),
++                }
++            });
++            match built {
++                Ok(game_dir) => {
++                    let mut state = lock(&shared);
++                    // The shader check uses this program now; the config is committed with the completed setup below.
++                    state.config.dev_game_dir = Some(game_dir);
++                    state.setup_run.fraction = 1.0;
++                }
++                Err(error) => {
++                    state::log_error(&dirs, &format!("game program preparation stopped: {error:?}"));
++                    let key = if error == crate::tuning_builder::Failure::Cancelled { "setup.tuning_cancelled" } else { "setup.tuning_failed" };
++                    let message = messages::text(key, state::current_language()).to_string();
++                    fail_program_setup(&shared, &notify, message);
++                    return;
++                }
++            }
++        }
+         let renderer_note = prepare_renderer(&shared, &dirs, &notify, &renderer, &coregs20, game, installed_before.is_empty());
++        if crate::tuning_builder::enabled() && !renderer_note.is_empty() {
++            lock(&shared).config.dev_game_dir = previous_game_dir;
++            fail_program_setup(&shared, &notify, renderer_note);
++            return;
++        }
+         {
+             let mut state = lock(&shared);
+             state.setup_busy = false;
+@@ -454,6 +511,16 @@ pub fn start_with(
+     Ok(handle)
+ }
+ 
++/// Records a local preparation failure without announcing a prepared disc as ready to play.
++fn fail_program_setup(shared: &Shared, notify: &Notify, message: String) {
++    {
++        let mut state = lock(shared);
++        state.setup_busy = false;
++        state.setup_outcome = SetupOutcome::Failed(message.clone());
++    }
++    notify("setup-finished", json!({ "ok": false, "message": message }));
++}
++
+ /// The renderer of this install (`launch::setup_renderer`): CoreGS 2.0 when this PC runs it, else GSdx, installed unless it is
+ /// already there. The returned text is the setup note (empty when there is nothing to report).
+ fn prepare_renderer(
+@@ -466,7 +533,8 @@ fn prepare_renderer(
+     first_game: bool,
+ ) -> String {
+     let gsdx_missing = gt4l_core::gs_release::needs_install(&dirs.renderer_root());
+-    let plan = launch::setup_renderer(&lock(shared).config.settings, first_game, gsdx_missing);
++    let tuning = crate::tuning_builder::enabled();
++    let plan = if tuning { SetupRenderer::TryCoregs20 } else { launch::setup_renderer(&lock(shared).config.settings, first_game, gsdx_missing) };
+     let mut choice = String::new();
+     match plan {
+         SetupRenderer::Coregs20 => {
+@@ -493,6 +561,11 @@ fn prepare_renderer(
+                 }
+                 return String::new();
+             }
++            if tuning {
++                state::log_warn(dirs, "setup: CoreGS 2.0 did not start; this native package does not download GSdx");
++                lock(shared).setup_run.renderer_step = "failed".into();
++                return messages::text("setup.tuning_graphics_failed", state::current_language()).to_string();
++            }
+             state::log(dirs, "setup: CoreGS 2.0 does not run on this PC; GSdx is the renderer");
+             choice = "gsdx_fallback".into();
+         }
+diff --git a/launcher/crates/gt4l-tauri/src/state.rs b/launcher/crates/gt4l-tauri/src/state.rs
+index 2cf935b..1f1f4df 100644
+--- a/launcher/crates/gt4l-tauri/src/state.rs
++++ b/launcher/crates/gt4l-tauri/src/state.rs
+@@ -114,7 +114,7 @@ pub struct MigrationRun {
+     pub problem: bool,
+ }
+ 
+-/// The step setup is on and how far it is. `step` is `copying`, `checking`, `preparing` or `renderer`.
++/// The step setup is on and how far it is. `step` is `copying`, `checking`, `preparing`, `building` or `renderer`.
+ #[derive(Clone, Debug, Default, PartialEq)]
+ pub struct SetupRun {
+     pub step: String,
+@@ -376,10 +376,17 @@ impl AppState {
+     /// The cheap check of one game's copied disc image and prepared files (no hash; see `gt4l_disc::setup`).
+     pub fn installed_of(&self, game: &'static Game) -> disc_setup::Installed {
+         let dirs = self.game_dirs(game);
+-        match DiscGame::from_id(game.id) {
++        let installed = match DiscGame::from_id(game.id) {
+             Some(DiscGame::Spec2) => disc_spec2::check_installed(&dirs.prepared(), &dirs.disc_folder(), &self.install_dir, &self.spec2_pins),
+             _ => disc_setup::check_installed(&dirs.prepared(), &dirs.disc_folder(), &self.install_dir, &self.pins),
++        };
++        if crate::tuning_builder::enabled()
++            && matches!(&installed, disc_setup::Installed::Ready { .. })
++            && (game.id != GT4.id || !crate::tuning_builder::program_ready(self.config.dev_game_dir.as_deref(), self.dirs.root()))
++        {
++            return disc_setup::Installed::NotSetUp;
+         }
++        installed
+     }
+ 
+     /// The check for the game the page shows.
+diff --git a/launcher/crates/gt4l-tauri/src/tuning_builder.rs b/launcher/crates/gt4l-tauri/src/tuning_builder.rs
+new file mode 100644
+index 0000000..87190fe
+--- /dev/null
++++ b/launcher/crates/gt4l-tauri/src/tuning_builder.rs
+@@ -0,0 +1,292 @@
++//! Opt-in first-run preparation of the Linux game program inside the existing setup flow.
++//! The helper owns compilation processes and containers. Cancellation asks it to clean up through stdin.
++
++use std::io::{BufRead, BufReader, Write};
++use std::path::{Path, PathBuf};
++use std::process::{Command, Stdio};
++use std::sync::atomic::{AtomicBool, Ordering};
++use std::sync::mpsc;
++use std::time::Duration;
++
++use serde::Deserialize;
++
++pub const HELPER_ENV: &str = "GT4_TUNING_BUILDER";
++
++/// Other platforms and an ordinary launcher keep the upstream setup behavior.
++pub fn configured_helper() -> Option<PathBuf> {
++    if !cfg!(target_os = "linux") {
++        return None;
++    }
++    std::env::var_os(HELPER_ENV).filter(|value| !value.is_empty()).map(PathBuf::from)
++}
++
++pub fn enabled() -> bool {
++    configured_helper().is_some()
++}
++
++#[derive(Debug, PartialEq, Eq)]
++pub enum Failure {
++    Cancelled,
++    Failed(String),
++}
++
++#[derive(Debug, PartialEq)]
++pub enum Progress {
++    Step { fraction: f32, message: String },
++    Log(String),
++}
++
++#[derive(Debug, Deserialize, PartialEq, Eq)]
++#[serde(tag = "event", rename_all = "snake_case")]
++enum Event {
++    Step { step: u32, total: u32, #[serde(default)] message: String },
++    Log { message: String },
++    Done { game_dir: PathBuf },
++    Error { message: String },
++    Cancelled,
++}
++
++fn parse_event(line: &str) -> Result<Event, String> {
++    let event: Event = serde_json::from_str(line).map_err(|error| format!("invalid helper event: {error}"))?;
++    match &event {
++        Event::Step { step, total, .. } if *total == 0 || step > total => Err("invalid helper progress range".into()),
++        Event::Done { game_dir } if !game_dir.is_absolute() => Err("helper game directory must be absolute".into()),
++        _ => Ok(event),
++    }
++}
++
++fn validate_program(game_dir: &Path, data_root: &Path) -> Result<PathBuf, String> {
++    let root = data_root.canonicalize().map_err(|error| format!("data root: {error}"))?;
++    let directory = game_dir.canonicalize().map_err(|error| format!("game directory: {error}"))?;
++    if !directory.starts_with(&root) || !directory.is_dir() {
++        return Err("the prepared game directory is outside the persistent data folder".into());
++    }
++    for relative in ["gt4", "lib/libSDL3.so.0"] {
++        let path = directory.join(relative);
++        let metadata = path.metadata().map_err(|error| format!("{relative}: {error}"))?;
++        if !metadata.is_file() || metadata.len() == 0 {
++            return Err(format!("the prepared game is missing {relative}"));
++        }
++        let target = path.canonicalize().map_err(|error| format!("{relative}: {error}"))?;
++        if !target.starts_with(&directory) {
++            return Err(format!("the prepared {relative} points outside its game directory"));
++        }
++        #[cfg(unix)]
++        if relative == "gt4" {
++            use std::os::unix::fs::PermissionsExt;
++            if metadata.permissions().mode() & 0o111 == 0 {
++                return Err("the prepared gt4 program is not executable".into());
++            }
++        }
++    }
++    Ok(directory)
++}
++
++/// ISO files alone must not announce a completed install before the local program exists.
++pub fn program_ready(game_dir: Option<&Path>, data_root: &Path) -> bool {
++    game_dir.is_some_and(|path| validate_program(path, data_root).is_ok())
++}
++
++enum Output {
++    Line(String),
++    Stderr(String),
++    ReadError(String),
++    Closed,
++}
++
++fn read_output(reader: impl std::io::Read + Send + 'static, sender: mpsc::Sender<Output>, stderr: bool) -> std::thread::JoinHandle<()> {
++    std::thread::spawn(move || {
++        for line in BufReader::new(reader).lines() {
++            let output = match line {
++                Ok(line) if stderr => Output::Stderr(line),
++                Ok(line) => Output::Line(line),
++                Err(error) => Output::ReadError(error.to_string()),
++            };
++            if sender.send(output).is_err() {
++                return;
++            }
++        }
++        let _ = sender.send(Output::Closed);
++    })
++}
++
++/// Runs only after the normal disc identity/extraction steps. No ISO, save or DataDirs location is replaced here.
++pub fn run(
++    helper: &Path,
++    disc: &Path,
++    data_root: &Path,
++    cancel: &AtomicBool,
++    report: &mut dyn FnMut(Progress),
++) -> Result<PathBuf, Failure> {
++    if cancel.load(Ordering::Relaxed) {
++        return Err(Failure::Cancelled);
++    }
++    if !helper.is_absolute() || !helper.is_file() {
++        return Err(Failure::Failed("the configured preparation helper is missing or is not an absolute path".into()));
++    }
++    let mut child = Command::new("python3")
++        .arg(helper)
++        .arg("--iso").arg(disc)
++        .arg("--data-root").arg(data_root)
++        .arg("--cancel-on-eof")
++        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
++        .spawn().map_err(|error| Failure::Failed(format!("could not start the preparation helper: {error}")))?;
++    let (sender, receiver) = mpsc::channel();
++    let stdout = read_output(child.stdout.take().expect("piped helper stdout"), sender.clone(), false);
++    let stderr = read_output(child.stderr.take().expect("piped helper stderr"), sender, true);
++    let mut status = None;
++    let mut closed = 0;
++    let mut failure = None;
++    let mut done = None;
++    let mut helper_cancelled = false;
++    let mut stop_requested = false;
++    let mut cancellation_sent = false;
++    loop {
++        if (cancel.load(Ordering::Relaxed) || stop_requested) && !cancellation_sent {
++            if let Some(mut input) = child.stdin.take() {
++                if let Err(error) = input.write_all(b"cancel\n").and_then(|_| input.flush()) {
++                    report(Progress::Log(format!("helper cancellation request: {error}")));
++                }
++            }
++            cancellation_sent = true;
++        }
++        match receiver.recv_timeout(Duration::from_millis(100)) {
++            Ok(Output::Line(line)) => match parse_event(&line) {
++                Ok(Event::Step { step, total, message }) => {
++                    report(Progress::Step { fraction: step.saturating_sub(1) as f32 / total as f32, message });
++                }
++                Ok(Event::Log { message }) => report(Progress::Log(message)),
++                Ok(Event::Done { game_dir }) => done = Some(game_dir),
++                Ok(Event::Error { message }) => failure = Some(message),
++                Ok(Event::Cancelled) => helper_cancelled = true,
++                Err(error) => {
++                    report(Progress::Log(format!("{error}: {line}")));
++                    failure = Some(error);
++                    stop_requested = true;
++                }
++            },
++            Ok(Output::Stderr(line)) => report(Progress::Log(line)),
++            Ok(Output::ReadError(error)) => {
++                failure = Some(format!("reading preparation helper output: {error}"));
++                stop_requested = true;
++            }
++            Ok(Output::Closed) => closed += 1,
++            Err(mpsc::RecvTimeoutError::Timeout) => {}
++            Err(mpsc::RecvTimeoutError::Disconnected) => std::thread::sleep(Duration::from_millis(50)),
++        }
++        if status.is_none() {
++            status = match child.try_wait() {
++                Ok(status) => status,
++                Err(error) => {
++                    if let Some(mut input) = child.stdin.take() {
++                        let _ = input.write_all(b"cancel\n");
++                        let _ = input.flush();
++                    }
++                    let _ = child.wait();
++                    return Err(Failure::Failed(format!("waiting for preparation helper: {error}")));
++                }
++            };
++        }
++        if status.is_some() && closed >= 2 {
++            break;
++        }
++    }
++    let _ = stdout.join();
++    let _ = stderr.join();
++    if cancel.load(Ordering::Relaxed) || (helper_cancelled && failure.is_none()) {
++        return Err(Failure::Cancelled);
++    }
++    if let Some(message) = failure {
++        return Err(Failure::Failed(message));
++    }
++    if !status.expect("helper exit was observed").success() {
++        return Err(Failure::Failed("the preparation helper exited without success".into()));
++    }
++    let directory = done.ok_or_else(|| Failure::Failed("the preparation helper did not return a game directory".into()))?;
++    validate_program(&directory, data_root).map_err(Failure::Failed)
++}
++
++#[cfg(all(test, target_os = "linux"))]
++mod tests {
++    use super::*;
++    use std::fs;
++    use std::sync::atomic::AtomicU64;
++
++    static NEXT: AtomicU64 = AtomicU64::new(0);
++
++    struct Fixture(PathBuf);
++    impl Fixture {
++        fn new() -> Self {
++            let root = std::env::temp_dir().join(format!("gt4l-builder-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
++            fs::create_dir_all(&root).unwrap();
++            Self(root)
++        }
++        fn helper(&self, source: &str) -> PathBuf {
++            let path = self.0.join("helper.py");
++            fs::write(&path, source).unwrap();
++            path
++        }
++        fn game(&self) -> PathBuf {
++            use std::os::unix::fs::PermissionsExt;
++            let game = self.0.join("game");
++            fs::create_dir_all(game.join("lib")).unwrap();
++            fs::write(game.join("gt4"), b"fixture program").unwrap();
++            fs::set_permissions(game.join("gt4"), fs::Permissions::from_mode(0o755)).unwrap();
++            fs::write(game.join("lib/libSDL3.so.0"), b"fixture SDL").unwrap();
++            game
++        }
++    }
++    impl Drop for Fixture {
++        fn drop(&mut self) {
++            let _ = fs::remove_dir_all(&self.0);
++        }
++    }
++
++    #[test]
++    fn events_require_valid_ranges_and_absolute_output() {
++        assert!(matches!(parse_event(r#"{"event":"step","step":2,"total":4}"#), Ok(Event::Step { step: 2, total: 4, .. })));
++        assert!(parse_event(r#"{"event":"step","step":1,"total":0}"#).is_err());
++        assert!(parse_event(r#"{"event":"done","game_dir":"temporary/game"}"#).is_err());
++        assert!(parse_event("not JSON").is_err());
++    }
++
++    #[test]
++    fn success_requires_program_and_sdl_inside_persistent_data() {
++        let fixture = Fixture::new();
++        let game = fixture.game();
++        let helper = fixture.helper(&format!("import json\nprint(json.dumps({{'event':'done','game_dir':{game:?}}}))\n"));
++        let result = run(&helper, &fixture.0.join("unused.iso"), &fixture.0, &AtomicBool::new(false), &mut |_| {});
++        assert_eq!(result, Ok(game.clone()));
++        fs::remove_file(game.join("lib/libSDL3.so.0")).unwrap();
++        assert!(!program_ready(Some(&game), &fixture.0));
++        assert!(run(&helper, &fixture.0.join("unused.iso"), &fixture.0, &AtomicBool::new(false), &mut |_| {}).is_err());
++    }
++
++    #[test]
++    fn an_error_event_never_becomes_success_with_a_zero_exit() {
++        let fixture = Fixture::new();
++        let helper = fixture.helper("print('{\"event\":\"error\",\"message\":\"fixture failure\"}')\n");
++        assert_eq!(run(&helper, &fixture.0.join("unused.iso"), &fixture.0, &AtomicBool::new(false), &mut |_| {}),
++                   Err(Failure::Failed("fixture failure".into())));
++    }
++
++    #[test]
++    fn cancellation_is_sent_on_stdin_and_waits_for_helper_cleanup() {
++        let fixture = Fixture::new();
++        let marker = fixture.0.join("cleaned");
++        let helper = fixture.helper(&format!(
++            "import json,select,sys,pathlib\nprint(json.dumps({{'event':'step','step':1,'total':2}}),flush=True)\n\
++             if not select.select([sys.stdin],[],[],5)[0]: sys.exit(2)\n\
++             if sys.stdin.readline().strip() != 'cancel': sys.exit(3)\n\
++             pathlib.Path({marker:?}).write_text('cleanup complete')\n\
++             print(json.dumps({{'event':'cancelled'}}),flush=True)\n"));
++        let cancel = AtomicBool::new(false);
++        let result = run(&helper, &fixture.0.join("unused.iso"), &fixture.0, &cancel, &mut |progress| {
++            if matches!(progress, Progress::Step { .. }) {
++                cancel.store(true, Ordering::Relaxed);
++            }
++        });
++        assert_eq!(result, Err(Failure::Cancelled));
++        assert_eq!(fs::read_to_string(marker).unwrap(), "cleanup complete");
++    }
++}
+diff --git a/launcher/crates/gt4l-tauri/ui/dev/focus-check.js b/launcher/crates/gt4l-tauri/ui/dev/focus-check.js
+index 9135779..194b976 100644
+--- a/launcher/crates/gt4l-tauri/ui/dev/focus-check.js
++++ b/launcher/crates/gt4l-tauri/ui/dev/focus-check.js
+@@ -1901,6 +1901,22 @@
+       var copyBar = scratch.querySelector(".steps li .bar i");
+       check("the copy step ends at a full bar after the page moved on to checking",
+         !!copyBar && copyBar.style.width === "100%" && copyBar.style.transition === "none", copyBar ? copyBar.style.width + " " + copyBar.style.transition : "no bar");
++      // The Linux first-run program build stays on this page and shares the preparation row.
++      current = { state: "checking", step: "building", progress: 0.6, bytes_done: 3683418112, bytes_total: 3683418112, renderer_step: "",
++        disc_name: "Gran Turismo 4 USA v2.00", problem: "", note: "", game: { id: "gt4", name: "Gran Turismo 4" } };
++      await wait(900);
++      var buildRow = scratch.querySelectorAll(".steps li")[3];
++      var buildBar = buildRow && buildRow.querySelector(".bar i");
++      check("the local program build keeps its translated label and progress on the setup page",
++        !!buildRow && buildRow.textContent.indexOf(T("setup.step_building")) >= 0 &&
++        buildRow.textContent.indexOf(T("setup.step_building_detail")) >= 0 && !!buildBar && buildBar.style.width === "60%",
++        buildRow ? buildRow.textContent : "no program row");
++      var buildButtons = Array.prototype.slice.call(scratch.querySelectorAll("button"));
++      check("the local program build can be cancelled and cannot finish before preparation ends",
++        buildButtons.some(function (button) { return button.textContent === T("common.cancel") && !button.disabled; }) &&
++        buildButtons.some(function (button) { return button.textContent === T("common.working") && button.disabled; }) &&
++        !buildButtons.some(function (button) { return button.textContent === T("setup.finish"); }),
++        buildButtons.map(function (button) { return button.textContent; }).join(" | "));
+       // Owner, 2026-11-02: setup checks the graphics card and prepares CoreGS 2.0; GSdx only when the card needs it.
+       var lastStep = function () {
+         var rows = scratch.querySelectorAll(".steps li");
+diff --git a/launcher/crates/gt4l-tauri/ui/js/pages/setup.js b/launcher/crates/gt4l-tauri/ui/js/pages/setup.js
+index 33f4c87..676c218 100644
+--- a/launcher/crates/gt4l-tauri/ui/js/pages/setup.js
++++ b/launcher/crates/gt4l-tauri/ui/js/pages/setup.js
+@@ -5,7 +5,7 @@
+  * app_state().setup = {
+  *   game: {id, name} | null,            (the game being set up; null on the very first start: the disc decides)
+  *   state: "needed" | "wrong_disc" | "checking" | "failed" | "files_missing" | "done",
+- *   step: "copying" | "checking" | "preparing" | "renderer",   (while checking)
++ *   step: "copying" | "checking" | "preparing" | "building" | "renderer",   (while checking)
+  *   progress: 0..1,                     (of the current step)
+  *   bytes_done, bytes_total,            (copying, the renderer download, the shaders compiled)
+  *   renderer_step: "checking" | "compiling" | "listing" | "downloading" | "installing" | "done" | "failed",
+@@ -140,7 +140,9 @@
+     var steps = [];
+     var buttons = [];
+     var hints = [];
+-    var order = STEPS.map(function (s) { return s.id; }).indexOf(setup.step);
++    // Program preparation shares the existing file-preparation row, keeping the page within 720p.
++    var visibleStep = setup.step === "building" ? "preparing" : setup.step;
++    var order = STEPS.map(function (s) { return s.id; }).indexOf(visibleStep);
+     var running = state === "checking";
+     var done = state === "done";
+     var discName = setup.disc_name || "";
+@@ -164,7 +166,9 @@
+         var status = "wait";
+         var pct = null;
+         var bytesText = null;
+-        var detail = step.detail ? GT4.t(step.detail) : null;
++        var building = setup.step === "building" && step.id === "preparing";
++        var label = building ? "setup.step_building" : step.label;
++        var detail = building ? GT4.t("setup.step_building_detail") : (step.detail ? GT4.t(step.detail) : null);
+         if (done || (running && index < order)) {
+           status = "ok";
+           if (step.id === "copying" && running && setup.step !== "renderer" && setup.bytes_total) {
+@@ -202,7 +206,7 @@
+             detail = GT4.t("setup.renderer_ready_gsdx");
+           }
+         }
+-        steps.push(row("0" + (index + 2), GT4.t(step.label), detail, status, pct, bytesText));
++        steps.push(row("0" + (index + 2), GT4.t(label), detail, status, pct, bytesText));
+       });
+     }
+     // TASK-074: the save the game uses, once setup is done. An empty one asks whether to start a new game or import a save.
+diff --git a/launcher/crates/gt4l-tauri/ui/locales/en-US.json b/launcher/crates/gt4l-tauri/ui/locales/en-US.json
+index 5b5fe03..65d6ac8 100644
+--- a/launcher/crates/gt4l-tauri/ui/locales/en-US.json
++++ b/launcher/crates/gt4l-tauri/ui/locales/en-US.json
+@@ -294,6 +294,12 @@
+   "setup.step_copying_detail": "your disc image stays where it is",
+   "setup.step_checking": "Final check",
+   "setup.step_preparing": "Preparing game files",
++  "setup.step_building": "Preparing the program",
++  "setup.step_building_detail": "First-time preparation may take a while",
++  "rust.setup.tuning_gt4_only": "This Linux package prepares Gran Turismo 4 (USA v2.00) only. Choose a supported Gran Turismo 4 disc image.",
++  "rust.setup.tuning_failed": "Preparing the game program failed. Your disc and saves were not changed. Check the log and try setup again.",
++  "rust.setup.tuning_cancelled": "Game preparation was cancelled. Your disc and saves were not changed.",
++  "rust.setup.tuning_graphics_failed": "The program was prepared, but CoreGS 2.0 could not start on this graphics card. Check the graphics driver and the log, then try again.",
+   "setup.step_renderer": "Graphics renderer",
+   "setup.step_renderer_detail": "Chosen for your graphics card",
+   "setup.renderer_checking": "checking your graphics card",
+diff --git a/launcher/crates/gt4l-tauri/ui/locales/pt-BR.json b/launcher/crates/gt4l-tauri/ui/locales/pt-BR.json
+index 9aec470..cefc78a 100644
+--- a/launcher/crates/gt4l-tauri/ui/locales/pt-BR.json
++++ b/launcher/crates/gt4l-tauri/ui/locales/pt-BR.json
+@@ -294,6 +294,12 @@
+   "setup.step_copying_detail": "a sua imagem do disco fica onde está",
+   "setup.step_checking": "Conferência final",
+   "setup.step_preparing": "Preparando os arquivos do jogo",
++  "setup.step_building": "Preparando o programa",
++  "setup.step_building_detail": "A primeira preparação pode demorar",
++  "rust.setup.tuning_gt4_only": "Este pacote Linux prepara apenas Gran Turismo 4 (EUA v2.00). Escolha uma imagem de disco compatível de Gran Turismo 4.",
++  "rust.setup.tuning_failed": "Não foi possível preparar o programa do jogo. Seu disco e seus saves não foram alterados. Confira o log e tente a configuração novamente.",
++  "rust.setup.tuning_cancelled": "A preparação do jogo foi cancelada. Seu disco e seus saves não foram alterados.",
++  "rust.setup.tuning_graphics_failed": "O programa foi preparado, mas o CoreGS 2.0 não iniciou nesta placa de vídeo. Confira o driver gráfico e o log e tente novamente.",
+   "setup.step_renderer": "Renderizador gráfico",
+   "setup.step_renderer_detail": "Escolhido para a sua placa de vídeo",
+   "setup.renderer_checking": "verificando a sua placa de vídeo",

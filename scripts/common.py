@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shlex
 import subprocess
+import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -40,6 +41,10 @@ def sdk_run(work, command, cwd=None):
                   "--security-opt=label=disable", "--volume", f"{work}:{work}:rw",
                   "--volume", f"{headers}:/opt/gt4-vulkan-headers:ro",
                   "--workdir", str(Path(cwd or work).resolve()), load_lock()["sdk"]["image"]]
+    if os.environ.get("GT4_TUNING_CID_DIR"):
+        cid_directory = Path(os.environ["GT4_TUNING_CID_DIR"]).resolve()
+        cid_directory.mkdir(parents=True, exist_ok=True)
+        invocation[2:2] = ["--cidfile", str(cid_directory / (uuid.uuid4().hex + ".cid"))]
     return run(invocation + list(command))
 
 

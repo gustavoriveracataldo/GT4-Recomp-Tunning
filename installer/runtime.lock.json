@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "runtime": {
+    "url": "https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64",
+    "sha256": "617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46",
+    "source_revision": "fedfad51acc2860b2916a1eef32ba4a500ff31ef",
+    "source_url": "https://github.com/AppImage/type2-runtime/tree/fedfad51acc2860b2916a1eef32ba4a500ff31ef",
+    "license": "LICENSES/AppImage-runtime-MIT.txt",
+    "license_sha256": "aa154fc9070614bbe7921f89db11efd1dba7a1f3a41685958110e2230f9c0ca1"
+  }
+}
