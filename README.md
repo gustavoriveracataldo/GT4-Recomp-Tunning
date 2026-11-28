@@ -2,6 +2,10 @@
 
 **Para Linux x86-64. Probado en Bazzite 45, KDE Plasma/Wayland, Logitech G29 y NVIDIA RTX 3070 Ti.**
 
+La versión de desarrollo es **1.3.0-T0.2 (Tuning 0.2)**: añade cambio en H, embrague manual progresivo,
+repeticiones compatibles y una portada actualizada en inglés. Hecha por Moesuito y modificada por Guzz.
+Consulta las [notas de Tuning 0.2](docs/release-notes/1.3.0-T0.2.md). El release publicado enlazado abajo sigue siendo v0.1.0.
+
 Receta para construir y ejecutar GT4Recomp de forma nativa en Linux, con el arreglo de alarmas IOP del volante,
 una SDL con correcciones para el G29 y el launcher gráfico. No requiere Wine ni Proton.
 

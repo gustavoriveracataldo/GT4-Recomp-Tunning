@@ -31,6 +31,10 @@
       {
         "path": "patches/gt4/0007-manual-clutch-capacity.patch",
         "sha256": "0bcc9494e4a217633dcbc24cdcea6011ed2f67eceea407ca0fe3eee19c2bc27f"
+      },
+      {
+        "path": "patches/gt4/0008-tuning-0_2-launcher-home.patch",
+        "sha256": "9d97555546fc52d621054f7ee208a1926d65abe98c46175a19b81ef61552cbe3"
       }
     ]
   },
