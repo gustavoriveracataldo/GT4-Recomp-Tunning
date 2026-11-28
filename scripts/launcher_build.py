@@ -279,7 +279,7 @@ class RuntimeBuilder:
             if self.identity(self.iso) != cache["iso"]:
                 return None
             game = Path(cache["game_dir"]).resolve()
-            required = {"gt4", "lib/libSDL3.so.0"} | {"shaders/" + name for name in SHADERS}
+            required = {"gt4", "lib/libSDL3.so.0", "tunning-runtime.json"} | {"shaders/" + name for name in SHADERS}
             if (not game.is_dir() or (self.base / "attempts").resolve() not in game.parents
                     or not required.issubset(cache["files"])):
                 return None
@@ -312,6 +312,7 @@ class RuntimeBuilder:
         runtime = json.loads((work / "runtime/provenance.json").read_text())
         canonical_lock = hashlib.sha256(json.dumps(lock, sort_keys=True).encode()).hexdigest()
         if (build.get("schema_version") != 1 or build.get("variant") != "fixed"
+                or not {"direct-h-shifter-v1", "direct-h-shifter-replay-v1", "manual-clutch-v1", "manual-clutch-replay-v3"}.issubset(build.get("features", []))
                 or build["source"]["lock_sha256"] != canonical_lock
                 or build["source"]["locked_source"] != lock["gt4"]
                 or build["source"]["head"] != lock["gt4"]["revision"] or build["sdk"] != lock["sdk"]
@@ -363,6 +364,11 @@ class RuntimeBuilder:
             checked = self.verify_file(target, identity)
             inventory[relative] = {key: checked[key] for key in ("size_bytes", "sha256")}
         (game / "gt4").chmod((game / "gt4").stat().st_mode | 0o100)
+        marker = game / "tunning-runtime.json"
+        atomic_json(marker, {"schema_version": 1, "features": ["direct-h-shifter-v1", "direct-h-shifter-replay-v1", "manual-clutch-v1", "manual-clutch-replay-v3"],
+                            "source_lock_sha256": sha256(self.root / "sources.lock.json", self.cancelled)})
+        checked_marker = self.identity(marker)
+        inventory[marker.name] = {key: checked_marker[key] for key in ("size_bytes", "sha256")}
         # Recheck inputs after copying, before making this the reusable runtime.
         self.verify_sources(work, environment)
         if self.identity(self.iso) != iso:

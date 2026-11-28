@@ -162,6 +162,13 @@ def build(args):
                      lambda: run(["bash", "scripts/linux/v200-inputs.sh", "tuning"], cwd=checkout, env=environment),
                      work, checkout, sha256)
 
+    direct_gears = private / "tuning-hshifter-units"
+    direct_gears_receipt = direct_gears.with_name(direct_gears.name + ".hshifter.json")
+    generation_stage("direct-gears", [direct_gears, direct_gears_receipt], source_inputs,
+                     lambda: run([str(python), "scripts/hshifter_units.py", "prepare",
+                                  str(private / "tuning-release-units"), str(direct_gears)], cwd=checkout),
+                     work, checkout, sha256)
+
     shader_dir = private / "tuning-shaders"
     reference = work / "reference/squashfs-root/usr/bin/game/shaders"
     shader_pins = {Path(item["path"]).name: {key: item[key] for key in ("size_bytes", "sha256")}
@@ -200,6 +207,7 @@ def build(args):
         "GT4_LINUX_IPU_RUNTIME": str(private / "tuning-ipu-fast-runtime"),
         "GT4_LINUX_SPU2_RUNTIME": str(private / "tuning-spu2-runtime"),
         "GT4_LINUX_GAME_UNITS": str(private / "tuning-release-units"), "GT4_LINUX_HW_GS": "ON",
+        "GT4_LINUX_HSHIFTER_UNITS": str(direct_gears),
         "GT4_IOP_ALARM_RUNTIME_SOURCE": str(alarm) if args.variant == "fixed" else "",
     }
     command = ["cmake", "-S", ".", "-B", str(build_dir), "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
@@ -215,6 +223,13 @@ def build(args):
     rejected_count = sum(Path(item["file"]).resolve() == rejected_alarm.resolve() for item in commands)
     if selected_count != 1 or rejected_count:
         raise RuntimeError("The CMake graph did not select exactly the intended IOP alarm source")
+    direct_sources = sum(Path(item["file"]).resolve() == (checkout / "native/hshifter.cpp").resolve() for item in commands)
+    hook_windows = [item for item in commands if Path(item["file"]).resolve() == (checkout / "native/linux/sdl_window.cpp").resolve()]
+    if direct_sources != 1 or not hook_windows or not all("GT4_HSHIFTER_HOOKS" in item.get("command", " ".join(item.get("arguments", []))) for item in hook_windows):
+        raise RuntimeError("The CMake graph lacks the direct-gear controller or its activation contract")
+    for name in ("unit_0094.cpp", "unit_009A.cpp", "unit_00A2.cpp"):
+        if sum(Path(item["file"]).resolve() == (direct_gears / name).resolve() for item in commands) != 1:
+            raise RuntimeError("The CMake graph did not select the verified direct-gear units")
     sdk_run(work, ["cmake", "--build", str(build_dir), "--target", "gt4_linux_window", "--parallel", str(args.jobs)], cwd=checkout)
     verify_prepared_sources(work, ["gt4", "vulkan_headers"])
 
@@ -232,6 +247,7 @@ def build(args):
     (artifact_dir / "SHA256SUMS").write_text(f"{identity['sha256']}  gt4_linux_window\n", encoding="utf-8")
     head = subprocess.check_output(["git", "-C", str(checkout), "rev-parse", "HEAD"], text=True).strip()
     receipt = {"schema_version": 1, "variant": args.variant, "created_utc": datetime.now(timezone.utc).isoformat(),
+               "features": ["direct-h-shifter-v1", "direct-h-shifter-replay-v1", "manual-clutch-v1", "manual-clutch-replay-v3"],
                "source_dir": str(checkout), "build_dir": str(build_dir), "binary": identity, "iso": iso_record,
                "core": file_identity(producer / "CORE.GT4", sha256), "elf": file_identity(producer / "SCUS_973.28.elf", sha256),
                "shaders": {"directory": str(shader_dir), "files": shader_pins}, "build_options": options,

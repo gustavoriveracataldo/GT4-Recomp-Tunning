@@ -1,0 +1,2554 @@
+diff --git a/cmake/LinuxHost.cmake b/cmake/LinuxHost.cmake
+index a01353d6..bb38d745 100644
+--- a/cmake/LinuxHost.cmake
++++ b/cmake/LinuxHost.cmake
+@@ -133,8 +133,14 @@ endfunction()
+ 
+ # Libraries (same names and sources as native/CMakeLists.txt).
+ gt4_host_library(gt4_pacing pacing.cpp)
++gt4_host_library(gt4_hshifter hshifter.cpp)
++gt4_host_fixture(hshifter_fixture hshifter_fixture.cpp)
++target_link_libraries(hshifter_fixture PRIVATE gt4_hshifter)
++add_test(NAME native_hshifter COMMAND $<TARGET_FILE:hshifter_fixture>)
++
+ gt4_host_library(gt4_quickfix frame_skip.cpp window_mode.cpp race_display.cpp race_widescreen.cpp cursor_autohide.cpp
+     display_aspect.cpp flare_limits.cpp camera_360.cpp fov_adjust.cpp trigger_range.cpp)
++target_link_libraries(gt4_quickfix PUBLIC gt4_hshifter)
+ if(GT4_TARGET STREQUAL "spec2")
+     gt4_host_library(gt4_quickfix_v200_fixture race_display.cpp race_widescreen.cpp display_aspect.cpp flare_limits.cpp
+         camera_360.cpp fov_adjust.cpp trigger_range.cpp)
+@@ -750,6 +756,7 @@ if(GT4_LINUX_PORT_DIR OR GT4_LINUX_SHADER_DIR)
+     # hook sites of scripts/camera360_units.py), built with the fast headers as the release builds it. The folder must
+     # equal the slice408 output inventory pin, else the build stops.
+     set(GT4_LINUX_GAME_UNITS "" CACHE PATH "camera360_units.py output equal to the release's units (slice408 pin)")
++    set(GT4_LINUX_HSHIFTER_UNITS "" CACHE PATH "Verified direct-gear derivative of the pinned USA v2.00 release units")
+     if(GT4_LINUX_GAME_UNITS)
+         if(NOT GT4_FAST_HEADERS)
+             message(FATAL_ERROR "The release units are built with the fast headers (GT4_FAST_HEADERS=ON)")
+@@ -769,10 +776,24 @@ sys.exit(0 if digest == pin else 1)
+             message(FATAL_ERROR "GT4_LINUX_GAME_UNITS inventory ${gt4_units_digest} differs from the slice408 pin")
+         endif()
+         message(STATUS "Linux game units: release inventory ${gt4_units_digest}")
+-        file(GLOB gt4_game_unit_sources "${GT4_LINUX_GAME_UNITS}/*.cpp")
++        set(gt4_compiled_units "${GT4_LINUX_GAME_UNITS}")
++        if(GT4_LINUX_HSHIFTER_UNITS)
++            if(NOT GT4_TARGET STREQUAL "v200")
++                message(FATAL_ERROR "The direct-gear derivative currently supports USA v2.00 only")
++            endif()
++            execute_process(COMMAND "${GT4_PYTHON}" "${CMAKE_SOURCE_DIR}/scripts/hshifter_units.py" verify
++                "${GT4_LINUX_GAME_UNITS}" "${GT4_LINUX_HSHIFTER_UNITS}"
++                RESULT_VARIABLE gt4_shifter_units_result OUTPUT_VARIABLE gt4_shifter_units_report)
++            if(NOT gt4_shifter_units_result EQUAL 0)
++                message(FATAL_ERROR "Direct-gear units do not recover the qualified release: ${gt4_shifter_units_report}")
++            endif()
++            set(gt4_compiled_units "${GT4_LINUX_HSHIFTER_UNITS}")
++            message(STATUS "Verified opt-in direct-gear hooks: ${gt4_shifter_units_report}")
++        endif()
++        file(GLOB gt4_game_unit_sources "${gt4_compiled_units}/*.cpp")
+         add_library(gt4_game_units STATIC ${gt4_game_unit_sources})
+         target_include_directories(gt4_game_units BEFORE PRIVATE "${gt4_fast_headers}")
+-        target_include_directories(gt4_game_units PRIVATE "${GT4_LINUX_GAME_UNITS}" "${GT4_DONOR}/runtime/include")
++        target_include_directories(gt4_game_units PRIVATE "${gt4_compiled_units}" "${GT4_NATIVE}" "${GT4_DONOR}/runtime/include")
+         target_compile_options(gt4_game_units PRIVATE -Wno-unused-label -Wno-unused-variable -fPIE)
+         set(gt4_linux_library gt4_game_units)
+     endif()
+@@ -891,6 +912,9 @@ sys.exit(0 if digest == pin else 1)
+                 "${GT4_NATIVE}/linux/sdl_window.cpp" "${GT4_NATIVE}/linux/sdl_audio.cpp" "${GT4_NATIVE}/sdl_gamepad.cpp"
+                 "${GT4_NATIVE}/frame_clock.cpp")
+             target_compile_definitions(gt4_linux_window PRIVATE PS2_WINDOW)
++            if(GT4_LINUX_HSHIFTER_UNITS)
++                target_compile_definitions(gt4_linux_window PRIVATE GT4_HSHIFTER_HOOKS)
++            endif()
+             if(TARGET gt4_hw_stream_sink)
+                 # TASK-074 L4: `--prepare-shaders` for the launcher, as gt4vulkan on Windows (IN-507).
+                 target_compile_definitions(gt4_linux_window PRIVATE GT4_HW_SHADER_PREPARE)
+diff --git a/launcher/crates/gt4l-core/src/wheel.rs b/launcher/crates/gt4l-core/src/wheel.rs
+index 6db9466d..29d173fd 100644
+--- a/launcher/crates/gt4l-core/src/wheel.rs
++++ b/launcher/crates/gt4l-core/src/wheel.rs
+@@ -119,6 +119,31 @@ pub struct FfbConfig {
+     pub centering_spring: bool,
+ }
+ 
++pub const SHIFTER_POSITIONS: [&str; 7] = ["gear_1", "gear_2", "gear_3", "gear_4", "gear_5", "gear_6", "reverse"];
++
++/// A distinct digital source for each H-gate position. The empty gate is neutral.
++#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
++pub struct ShifterConfig {
++    pub enabled: bool,
++    pub bindings: BTreeMap<String, String>,
++}
++
++impl Default for ShifterConfig {
++    fn default() -> Self {
++        Self { enabled: false, bindings: SHIFTER_POSITIONS.iter().map(|name| (name.to_string(), String::new())).collect() }
++    }
++}
++
++impl ShifterConfig {
++    pub fn complete(&self) -> bool {
++        SHIFTER_POSITIONS.iter().all(|name| self.bindings.get(*name).is_some_and(|source| !source.is_empty()))
++    }
++}
++
++pub fn shifter_position(target: &str) -> Option<&str> {
++    target.strip_prefix("shifter.").filter(|name| SHIFTER_POSITIONS.contains(name))
++}
++
+ #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+ pub struct WheelConfig {
+     pub version: i32,
+@@ -135,6 +160,8 @@ pub struct WheelConfig {
+     pub handbrake: PedalConfig,
+     pub clutch: PedalConfig,
+     pub ffb: FfbConfig,
++    #[serde(default)]
++    pub shifter: ShifterConfig,
+     /// Slot id -> sources (`btn:N`, `hat:N:dir`, `axis:N+`/`axis:N-`, each optionally `dev:<guid>:`).
+     pub buttons: BTreeMap<String, Vec<String>>,
+ }
+@@ -184,6 +211,7 @@ impl Default for WheelConfig {
+             handbrake: pedal("", 0.05, 0.95),
+             clutch: pedal("axis:3", 0.05, 0.95),
+             ffb: FfbConfig { enabled: true, strength: 1.0, damper: 0.0, invert: false, centering_spring: false },
++            shifter: ShifterConfig::default(),
+             buttons: default_buttons(),
+         }
+     }
+@@ -215,6 +243,7 @@ impl WheelConfig {
+         self.steering.source.is_empty()
+             && PEDALS.iter().all(|name| self.pedal(name).is_some_and(|pedal| pedal.source.is_empty()))
+             && self.buttons.values().all(|sources| sources.is_empty())
++            && self.shifter.bindings.values().all(String::is_empty)
+     }
+ }
+ 
+@@ -548,7 +577,7 @@ impl WheelConfig {
+                 section = trim(&line[1..line.len() - 1]).to_string();
+                 if !matches!(
+                     section.as_str(),
+-                    "wheel" | "steering" | "throttle" | "brake" | "handbrake" | "clutch" | "ffb" | "buttons"
++                    "wheel" | "steering" | "throttle" | "brake" | "handbrake" | "clutch" | "ffb" | "buttons" | "shifter"
+                 ) {
+                     return Err(at(format!("unknown section '[{section}]'")));
+                 }
+@@ -676,6 +705,19 @@ impl WheelConfig {
+                     "curb_rumble" => notes.legacy_keys.push(format!("ffb.{key}")),
+                     other => return Err(at(format!("unknown [ffb] key '{other}'"))),
+                 },
++                "shifter" => {
++                    if key == "enabled" {
++                        config.shifter.enabled = parse_bool(value).map_err(at)?;
++                    } else if SHIFTER_POSITIONS.contains(&key) {
++                        let source = parse_source(unquote(value).map_err(at)?).map_err(at)?;
++                        if source.as_ref().is_some_and(|source| source.kind == SourceKind::Axis) {
++                            return Err(at("shifter position requires a digital source".into()));
++                        }
++                        config.shifter.bindings.insert(key.into(), source.map(|source| source.text()).unwrap_or_default());
++                    } else {
++                        return Err(at(format!("unknown shifter position '{key}'")));
++                    }
++                }
+                 "buttons" => {
+                     let slot = button_slot(key).ok_or_else(|| at(format!("unknown button input '{key}'")))?;
+                     let mut parsed: Vec<Source> = Vec::new();
+@@ -699,6 +741,7 @@ impl WheelConfig {
+         if !seen_version {
+             return Err("line 1: missing required version = 1".into());
+         }
++        config.validate_shifter()?;
+         config.round_numbers();
+         Ok((config, notes))
+     }
+@@ -724,8 +767,33 @@ impl WheelConfig {
+         }
+     }
+ 
++    fn validate_shifter(&self) -> Result<(), String> {
++        if self.shifter.enabled && !self.shifter.complete() {
++            return Err("Map all six gears and reverse before enabling the H-shifter".into());
++        }
++        let mut seen = Vec::new();
++        for (position, text) in &self.shifter.bindings {
++            if !SHIFTER_POSITIONS.contains(&position.as_str()) {
++                return Err(format!("unknown shifter position '{position}'"));
++            }
++            let Some(source) = parse_source(text)? else { continue; };
++            if source.kind == SourceKind::Axis {
++                return Err("shifter position requires a digital source".into());
++            }
++            if seen.contains(&source) {
++                return Err("a shifter source belongs to more than one position".into());
++            }
++            if self.buttons.values().flatten().any(|other| parse_source(other).ok().flatten().as_ref() == Some(&source)) {
++                return Err("a shifter source also presses a wheel button".into());
++            }
++            seen.push(source);
++        }
++        Ok(())
++    }
++
+     /// The game's rules on the model, as the written file will hold it. A config that passes reads back in the game.
+     pub fn validate(&self) -> Result<(), String> {
++        self.validate_shifter()?;
+         if self.version != 1 {
+             return Err(format!("unsupported wheel config version {}", self.version));
+         }
+@@ -825,6 +893,13 @@ impl WheelConfig {
+             "centering_spring = \"{}\"\n\n",
+             if self.ffb.centering_spring { "game" } else { "off" }
+         ));
++        out.push_str("[shifter]\n");
++        out.push_str(&format!("enabled = {}\n", self.shifter.enabled));
++        for position in SHIFTER_POSITIONS {
++            let source = self.shifter.bindings.get(position).map(String::as_str).unwrap_or_default();
++            out.push_str(&format!("{position} = \"{}\"\n", normalize_source(source).unwrap_or_default()));
++        }
++        out.push('\n');
+         out.push_str("[buttons]\n");
+         for slot in BUTTON_SLOTS {
+             let sources = self.buttons.get(slot.id).cloned().unwrap_or_default();
+@@ -872,6 +947,7 @@ impl WheelConfig {
+         let mut next = self.clone();
+         match key {
+             "wheel.enabled" => next.enabled = as_bool()?,
++            "shifter.enabled" => next.shifter.enabled = as_bool()?,
+             "wheel.device_guid" => next.device_guid = as_text()?.trim().to_ascii_lowercase(),
+             "wheel.device_name" => next.device_name = plain_text(&as_text()?),
+             "wheel.preset" => next.preset = plain_text(&as_text()?),
+@@ -958,6 +1034,28 @@ impl WheelConfig {
+                     pedal.mode = mode.to_string();
+                 }
+             }
++            _ if shifter_position(target).is_some() => {
++                let position = shifter_position(target).expect("checked shifter position");
++                if parsed.as_ref().is_some_and(|source| source.kind == SourceKind::Axis) {
++                    return Err("shifter position requires a digital source".into());
++                }
++                if !text.is_empty() {
++                    for (other, existing) in next.shifter.bindings.iter_mut() {
++                        if other != position && normalize_source(existing).ok().as_deref() == Some(&text) {
++                            existing.clear();
++                            taken_from.push(format!("shifter.{other}"));
++                        }
++                    }
++                    for (other, sources) in next.buttons.iter_mut() {
++                        if sources.iter().any(|existing| normalize_source(existing).ok().as_deref() == Some(&text)) {
++                            sources.retain(|existing| normalize_source(existing).ok().as_deref() != Some(&text));
++                            taken_from.push(other.clone());
++                        }
++                    }
++                }
++                next.shifter.bindings.insert(position.into(), text);
++            }
++
+             _ => {
+                 let slot = button_slot(target)
+                     .or_else(|| slot_of_dfp(target))
+@@ -968,6 +1066,12 @@ impl WheelConfig {
+                 if text.is_empty() {
+                     next.buttons.insert(slot.to_string(), Vec::new());
+                 } else {
++                    for (other, existing) in next.shifter.bindings.iter_mut() {
++                        if normalize_source(existing).ok().as_deref() == Some(&text) {
++                            existing.clear();
++                            taken_from.push(format!("shifter.{other}"));
++                        }
++                    }
+                     for (other, sources) in next.buttons.iter_mut() {
+                         if other != slot && sources.iter().any(|existing| normalize_source(existing).ok().as_deref() == Some(&text)) {
+                             sources.retain(|existing| normalize_source(existing).ok().as_deref() != Some(&text));
+@@ -988,6 +1092,7 @@ impl WheelConfig {
+                 }
+             }
+         }
++        if !next.shifter.complete() { next.shifter.enabled = false; }
+         next.validate()?;
+         *self = next;
+         Ok(taken_from)
+@@ -1002,6 +1107,12 @@ impl WheelConfig {
+                 let source = if clear { String::new() } else { template.pedal(target).expect("a pedal").source.clone() };
+                 pedal_mut(&mut next, target).expect("a pedal").source = source;
+             }
++            _ if shifter_position(target).is_some() => {
++                let position = shifter_position(target).expect("checked shifter position");
++                let source = if clear { String::new() } else { template.shifter.bindings.get(position).cloned().unwrap_or_default() };
++                next.shifter.bindings.insert(position.into(), source);
++            }
++
+             _ => {
+                 let slot = button_slot(target)
+                     .or_else(|| slot_of_dfp(target))
+@@ -1010,6 +1121,7 @@ impl WheelConfig {
+                 next.buttons.insert(slot.to_string(), sources);
+             }
+         }
++        if !next.shifter.complete() { next.shifter.enabled = false; }
+         next.validate()?;
+         *self = next;
+         Ok(())
+@@ -1358,6 +1470,55 @@ select = [\"btn:8\"]
+ start = [\"btn:9\"]
+ ";
+ 
++    fn mapped_shifter() -> WheelConfig {
++        let mut config = WheelConfig::default();
++        for (index, position) in SHIFTER_POSITIONS.iter().enumerate() {
++            config.assign_binding(&format!("shifter.{position}"), &format!("btn:{}", 12 + index), None, false).unwrap();
++        }
++        config
++    }
++
++    #[test]
++    fn hshifter_is_opt_in_and_requires_all_seven_distinct_sources() {
++        let mut config = WheelConfig::default();
++        assert!(!config.shifter.enabled);
++        assert!(config.set_setting("shifter.enabled", &serde_json::json!(true)).is_err());
++        config.assign_binding("shifter.gear_1", "axis:0", None, false).unwrap_err();
++        let mut config = mapped_shifter();
++        config.set_setting("shifter.enabled", &serde_json::json!(true)).unwrap();
++        assert_eq!(WheelConfig::from_toml(&config.to_toml()).unwrap(), config);
++        config.reset_binding("shifter.gear_1", true, &WheelConfig::default()).unwrap();
++        assert!(!config.shifter.enabled, "clearing a necessary position turns H off");
++        assert!(config.shifter.bindings["gear_1"].is_empty());
++    }
++
++    #[test]
++    fn hshifter_binding_moves_keep_wheel_buttons_and_other_gates_exclusive() {
++        let mut config = mapped_shifter();
++        config.set_setting("shifter.enabled", &serde_json::json!(true)).unwrap();
++        let moved = config.assign_binding("cross", "btn:12", None, false).unwrap();
++        assert_eq!(moved, vec!["shifter.gear_1"]);
++        assert!(!config.shifter.enabled);
++        assert_eq!(config.assign_binding("shifter.gear_1", "btn:12", None, false).unwrap(), vec!["cross"]);
++        let moved = config.assign_binding("shifter.gear_4", "btn:12", None, false).unwrap();
++        assert_eq!(moved, vec!["shifter.gear_1"]);
++        assert!(config.shifter.bindings["gear_1"].is_empty());
++    }
++
++    #[test]
++    fn hshifter_auxiliary_bindings_survive_file_and_preset_storage() {
++        let mut config = mapped_shifter();
++        config.assign_binding("shifter.reverse", "dev:0300000000000000000000000000BEEF:btn:0", None, false).unwrap();
++        config.set_setting("shifter.enabled", &serde_json::json!(true)).unwrap();
++        let dir = scratch("hshifter");
++        config.save_atomic(&dir.join("wheel.toml")).unwrap();
++        let read = WheelConfig::from_toml(&fs::read_to_string(dir.join("wheel.toml")).unwrap()).unwrap();
++        assert_eq!(read.shifter, config.shifter);
++        save_preset(&dir, "My H-shifter", &config).unwrap();
++        assert_eq!(read_preset(&dir, "My H-shifter").unwrap().shifter, config.shifter);
++        let _ = fs::remove_dir_all(dir);
++    }
++
+     #[test]
+     fn the_default_is_the_games_default_and_off() {
+         let config = WheelConfig::default();
+diff --git a/launcher/crates/gt4l-tauri/src/tuning_builder.rs b/launcher/crates/gt4l-tauri/src/tuning_builder.rs
+index 87190fe8..52c1e08d 100644
+--- a/launcher/crates/gt4l-tauri/src/tuning_builder.rs
++++ b/launcher/crates/gt4l-tauri/src/tuning_builder.rs
+@@ -1,6 +1,7 @@
+ //! Opt-in first-run preparation of the Linux game program inside the existing setup flow.
+ //! The helper owns compilation processes and containers. Cancellation asks it to clean up through stdin.
+ 
++use std::fs;
+ use std::io::{BufRead, BufReader, Write};
+ use std::path::{Path, PathBuf};
+ use std::process::{Command, Stdio};
+@@ -61,7 +62,7 @@ fn validate_program(game_dir: &Path, data_root: &Path) -> Result<PathBuf, String
+     if !directory.starts_with(&root) || !directory.is_dir() {
+         return Err("the prepared game directory is outside the persistent data folder".into());
+     }
+-    for relative in ["gt4", "lib/libSDL3.so.0"] {
++    for relative in ["gt4", "lib/libSDL3.so.0", "tunning-runtime.json"] {
+         let path = directory.join(relative);
+         let metadata = path.metadata().map_err(|error| format!("{relative}: {error}"))?;
+         if !metadata.is_file() || metadata.len() == 0 {
+@@ -79,6 +80,15 @@ fn validate_program(game_dir: &Path, data_root: &Path) -> Result<PathBuf, String
+             }
+         }
+     }
++    let marker: serde_json::Value = serde_json::from_slice(
++        &fs::read(directory.join("tunning-runtime.json")).map_err(|error| format!("runtime capabilities: {error}"))?
++    ).map_err(|error| format!("runtime capabilities: {error}"))?;
++    if marker.get("schema_version").and_then(|value| value.as_u64()) != Some(1)
++        || !marker.get("features").and_then(|value| value.as_array())
++            .is_some_and(|features| features.iter().any(|value| value.as_str() == Some("direct-h-shifter-v1")))
++    {
++        return Err("the game must be prepared again before using the H-shifter launcher".into());
++    }
+     Ok(directory)
+ }
+ 
+@@ -233,6 +243,7 @@ mod tests {
+             fs::write(game.join("gt4"), b"fixture program").unwrap();
+             fs::set_permissions(game.join("gt4"), fs::Permissions::from_mode(0o755)).unwrap();
+             fs::write(game.join("lib/libSDL3.so.0"), b"fixture SDL").unwrap();
++            fs::write(game.join("tunning-runtime.json"), br#"{"schema_version":1,"features":["direct-h-shifter-v1"]}"#).unwrap();
+             game
+         }
+     }
+@@ -262,6 +273,16 @@ mod tests {
+         assert!(run(&helper, &fixture.0.join("unused.iso"), &fixture.0, &AtomicBool::new(false), &mut |_| {}).is_err());
+     }
+ 
++    #[test]
++    fn an_old_program_cannot_receive_the_new_wheel_configuration() {
++        let fixture = Fixture::new();
++        let game = fixture.game();
++        fs::remove_file(game.join("tunning-runtime.json")).unwrap();
++        assert!(!program_ready(Some(&game), &fixture.0));
++        fs::write(game.join("tunning-runtime.json"), br#"{"schema_version":1,"features":[]}"#).unwrap();
++        assert!(!program_ready(Some(&game), &fixture.0));
++    }
++
+     #[test]
+     fn an_error_event_never_becomes_success_with_a_zero_exit() {
+         let fixture = Fixture::new();
+diff --git a/launcher/crates/gt4l-tauri/src/wheel_page.rs b/launcher/crates/gt4l-tauri/src/wheel_page.rs
+index 7d73b235..a3b0c5fa 100644
+--- a/launcher/crates/gt4l-tauri/src/wheel_page.rs
++++ b/launcher/crates/gt4l-tauri/src/wheel_page.rs
+@@ -317,7 +317,9 @@ pub fn capture_request(config: &WheelConfig, target: &str, phase: Option<&str>,
+         }
+         _ if PEDALS.contains(&target) => (Want::Pedal, vec![config.steering.source.clone()]),
+         _ => {
+-            wheel::button_slot(target).ok_or_else(|| format!("unknown wheel control '{target}'"))?;
++            if wheel::button_slot(target).is_none() && wheel::shifter_position(target).is_none() {
++                return Err(format!("unknown wheel control '{target}'"));
++            }
+             (Want::Button, config.analog_sources())
+         }
+     };
+@@ -541,6 +543,10 @@ mod tests {
+         let cross = capture_request(&config, "cross", None, None).unwrap();
+         assert_eq!(cross.want, Want::Button);
+         assert_eq!(cross.ignore, vec!["axis:0", "axis:1", "axis:2", "axis:3"]);
++        let shifter = capture_request(&config, "shifter.gear_6", None, None).unwrap();
++        assert_eq!(shifter.want, Want::Button);
++        assert_eq!(shifter.ignore, config.analog_sources());
++        assert!(capture_request(&config, "shifter.neutral", None, None).is_err());
+         assert!(capture_request(&config, "trunk", None, None).is_err());
+     }
+ 
+diff --git a/launcher/crates/gt4l-tauri/src/wheel_service.rs b/launcher/crates/gt4l-tauri/src/wheel_service.rs
+index 5d6d0bb9..d14b84cc 100644
+--- a/launcher/crates/gt4l-tauri/src/wheel_service.rs
++++ b/launcher/crates/gt4l-tauri/src/wheel_service.rs
+@@ -130,7 +130,7 @@ pub fn live_json(readings: &[Reading]) -> Value {
+         .iter()
+         .map(|reading| {
+             let pressed: Vec<usize> = reading.buttons.iter().enumerate().filter(|(_, down)| **down).map(|(index, _)| index).collect();
+-            json!({ "id": reading.id, "guid": reading.guid, "axes": reading.axes, "pressed": pressed, "hats": reading.hats })
++            json!({ "id": reading.id, "guid": reading.guid, "axes": reading.axes, "pressed": pressed, "button_count": reading.buttons.len(), "hats": reading.hats })
+         })
+         .collect();
+     json!({ "devices": devices })
+@@ -228,6 +228,7 @@ mod tests {
+         let reading = Reading { id: 5, guid: G27.into(), axes: vec![-16384, 32767], buttons: vec![false, true, false, true], hats: vec![2] };
+         let live = live_json(&[reading]);
+         assert_eq!(live["devices"][0]["pressed"], json!([1, 3]));
++        assert_eq!(live["devices"][0]["button_count"], json!(4));
+         assert_eq!(live["devices"][0]["axes"], json!([-16384, 32767]));
+         assert_eq!(live["devices"][0]["hats"], json!([2]));
+     }
+diff --git a/launcher/crates/gt4l-tauri/ui/css/app.css b/launcher/crates/gt4l-tauri/ui/css/app.css
+index 9d5ac2d6..f1a144d5 100644
+--- a/launcher/crates/gt4l-tauri/ui/css/app.css
++++ b/launcher/crates/gt4l-tauri/ui/css/app.css
+@@ -1352,3 +1352,10 @@ body.input-pad .selector:focus .selector-arrow { color: var(--white); }
+   .cx-ring.is-waiting { animation: none; }
+   .wheel-svg .wh-plate, .wheel-svg .wh-hb-lever { transition: none; }
+ }
++
++/* H-pattern mapping stays beside the wheel controls and uses ordinary focusable buttons. */
++.wh-shifter-row { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto auto; align-items: center; gap: 6px; margin: 7px 0; }
++.wh-shifter-source { color: var(--dim); font-size: 12px; overflow-wrap: anywhere; }
++.wh-shifter-position { font: 500 15px var(--label); text-align: center; }
++.wh-shifter-row .btn { padding: 0 8px; }
++.wh-shifter-glyph { font: 500 48px var(--label); }
+diff --git a/launcher/crates/gt4l-tauri/ui/dev/nav-test.js b/launcher/crates/gt4l-tauri/ui/dev/nav-test.js
+index 5ae79007..a07e93a0 100644
+--- a/launcher/crates/gt4l-tauri/ui/dev/nav-test.js
++++ b/launcher/crates/gt4l-tauri/ui/dev/nav-test.js
+@@ -381,6 +381,22 @@ function startNavTest(root) {
+   expect("a summary that reached the wheel: yes", wm.received({ found: true, received: "yes", reason: "summary" }).value, "yes");
+   expect("the main device is the one the game drives", wm.mainDevice({ primary: 9, devices: [{ id: 5, role: "other_wheel" }, { id: 9, role: "wheel" }] }).id, 9);
+ 
++  var shifterConfig = { shifter: { enabled: true, bindings: {} } };
++  wm.SHIFTER_POSITIONS.forEach(function (name, index) { shifterConfig.shifter.bindings[name] = "btn:" + (12 + index); });
++  var shifterDevice = { id: 77, button_count: 25, pressed: [], axes: [], hats: [] };
++  expect("H mapping has six gears and reverse", wm.shifterComplete(shifterConfig), true);
++  expect("H all gates released is neutral", wm.shifterLive(shifterConfig, [shifterDevice], 77).status, "neutral");
++  shifterDevice.pressed = [17];
++  expect("H sixth is an absolute gate", wm.shifterLive(shifterConfig, [shifterDevice], 77).gear, 6);
++  shifterDevice.pressed = [15];
++  expect("H sixth to fourth has no fifth input", wm.shifterLive(shifterConfig, [shifterDevice], 77).gear, 4);
++  shifterDevice.pressed = [15, 18];
++  expect("H two gates pressed are ambiguous", wm.shifterLive(shifterConfig, [shifterDevice], 77).status, "ambiguous");
++  expect("H disconnect is unavailable, not neutral", wm.shifterLive(shifterConfig, [], 77).status, "unavailable");
++  shifterConfig.shifter.enabled = false;
++  expect("H is opt-in", wm.shifterLive(shifterConfig, [shifterDevice], 77).status, "off");
++  expect("the Wheel page reads an H binding", wm.sourcesOf(shifterConfig, "shifter.gear_4")[0], "btn:15");
++
+   function run() {
+     var list = document.getElementById("results");
+     var passed = 0;
+diff --git a/launcher/crates/gt4l-tauri/ui/js/pages/wheel.js b/launcher/crates/gt4l-tauri/ui/js/pages/wheel.js
+index 9e3d33c6..5137ba01 100644
+--- a/launcher/crates/gt4l-tauri/ui/js/pages/wheel.js
++++ b/launcher/crates/gt4l-tauri/ui/js/pages/wheel.js
+@@ -60,7 +60,11 @@
+     };
+ 
+     // ---- names -----------------------------------------------------------------------------------------------------
++    function isShifter(id) { return !!M.shifterPosition(id); }
+     function controlName(id) {
++      if (isShifter(id)) {
++        return id === "shifter.reverse" ? t("wheel.shifter.reverse") : t("wheel.shifter.gear", { n: id.slice(-1) });
++      }
+       if (id === "steering") {
+         return t("wheel.steering");
+       }
+@@ -71,6 +75,7 @@
+       return control ? t("wheel.control." + control.dfp) : id;
+     }
+     function controlSub(id) {
++      if (isShifter(id)) { return t("wheel.shifter.capture_help"); }
+       var key = id === "steering" ? "wheel.sub.steering" : M.PEDALS.indexOf(id) >= 0 ? "wheel.sub." + id : "wheel.sub." + (M.controlOfSlot(id) || {}).dfp;
+       return GT4.i18n.has(key) ? t(key) : "";
+     }
+@@ -207,6 +212,29 @@
+       h("div", { class: "wh-test-row" }, [testButton, testResult]),
+       received
+     ]);
++    // The opt-in H-pattern mod uses the same capture and save commands as the wheel.
++    var shifterToggle = h("div", { class: "cx-rows" });
++    var shifterStatus = h("p", { class: "wh-line", role: "status" });
++    var shifterRows = {}, shifterNodes = [];
++    M.SHIFTER_POSITIONS.forEach(function (position) {
++      var target = "shifter." + position;
++      var source = h("span", { class: "wh-shifter-source" });
++      var map = h("button", { type: "button", class: "btn small", "aria-label": t("wheel.map_title", { control: controlName(target) }),
++        on: { click: function () { bind(target); } } }, t("wheel.shifter.map"));
++      var clear = h("button", { type: "button", class: "btn small", "aria-label": t("wheel.shifter.clear_position", { control: controlName(target) }),
++        on: { click: function () { clearOne(target); } } }, t("wheel.clear"));
++      shifterRows[target] = { source: source, map: map, clear: clear };
++      shifterNodes.push(h("div", { class: "wh-shifter-row", data: { binding: target } }, [
++        h("span", { class: "wh-shifter-position", text: position === "reverse" ? "R" : position.slice(-1) }), source, map, clear
++      ]));
++    });
++    var shifterCard = h("section", { class: "cx-card wh-shifter", data: { section: "shifter" } }, [
++      h("h2", { class: "wh-card-title", text: t("wheel.shifter.title") }),
++      h("p", { class: "wh-card-note", text: t("wheel.shifter.note") }),
++      shifterToggle,
++      h("p", { class: "wh-card-note", text: t("wheel.shifter.mapping_help") }),
++      h("div", { class: "wh-shifter-rows" }, shifterNodes), shifterStatus
++    ]);
+     // Presets.
+     var presetsCard = h("section", { class: "cx-card wh-presets" }, [
+       h("h2", { class: "wh-card-title", text: t("wheel.presets.title") }),
+@@ -220,6 +248,7 @@
+     panel.appendChild(facts);
+     panel.appendChild(card);
+     panel.appendChild(ffbCard);
++    panel.appendChild(shifterCard);
+     panel.appendChild(presetsCard);
+     content.appendChild(h("div", { class: "cx-body" }, [stage, panel]));
+ 
+@@ -496,6 +525,33 @@
+       paintTestState();
+     }
+ 
++    function paintShifter(focusId) {
++      var cfg = config(), complete = M.shifterComplete(cfg);
++      var row = toggleRow("wheel-shifter-enabled", "shifter.enabled", t("wheel.shifter.enable"),
++        complete ? t("wheel.shifter.ready") : t("wheel.shifter.map_first"), !!(cfg && cfg.shifter && cfg.shifter.enabled));
++      row.disabled = locked() || gameRunning() || !cfg || (!complete && !row.current);
++      rowNodes([row], shifterToggle);
++      Object.keys(shifterRows).forEach(function (target) {
++        var controls = shifterRows[target], sources = M.sourcesOf(cfg, target);
++        controls.source.textContent = sources.length ? sourceText(sources[0]) : t("wheel.unbound");
++        controls.source.title = sources.length ? deviceNameOf(sources[0]) || sources[0] : "";
++        controls.map.disabled = locked() || gameRunning();
++        controls.clear.disabled = locked() || gameRunning() || !sources.length;
++      });
++      if (focusId === "wheel-shifter-enabled") {
++        var toggle = shifterToggle.querySelector('[data-setting="wheel-shifter-enabled"]');
++        if (toggle) { toggle.focus({ preventScroll: true }); }
++      }
++      paintShifterLive();
++    }
++
++    function paintShifterLive() {
++      var reading = M.shifterLive(config(), state.live, primary());
++      shifterStatus.textContent = gameRunning() ? t("wheel.shifter.running") : reading.status === "gear"
++        ? t("wheel.shifter.selected", { gear: reading.gear === -1 ? "R" : String(reading.gear) })
++        : t("wheel.shifter.status." + reading.status);
++    }
++
+     function paintReceived() {
+       var found = M.received(state.session);
+       // TASK-189: the line is only drawn when the game reported it; "Unknown" said nothing and took a whole row.
+@@ -532,6 +588,7 @@
+       paintBindings();
+       paintCard(focusId);
+       paintFfb(focusId);
++      paintShifter(focusId);
+       paintReceived();
+       paintNotice();
+     }
+@@ -608,6 +665,7 @@
+     function tick() {
+       var live = liveState();
+       drawing.setLive(live);
++      paintShifterLive();
+       var reading = live.pedals[state.selected];
+       if (reading) {
+         meterRaw.style.setProperty("--w", (reading.travel * 100).toFixed(1) + "%");
+@@ -735,7 +793,9 @@
+       var arc = svgNode("circle", { class: "arc", cx: 50, cy: 50, r: 46, pathLength: 100, "stroke-dasharray": counting ? "100 100" : "18 82",
+         "stroke-dashoffset": 0, transform: "rotate(-90 50 50)" }, ring);
+       var seconds = h("span", { class: "cx-count", text: counting ? String(BIND_SECONDS) : "" });
+-      var glyph = h("span", { class: "cx-capture-glyph" }, [GT4.wheelSvg.glyph(id)]);
++      var glyph = h("span", { class: "cx-capture-glyph" }, [isShifter(id)
++        ? h("span", { class: "wh-shifter-glyph", text: id === "shifter.reverse" ? "R" : id.slice(-1) })
++        : GT4.wheelSvg.glyph(id)]);
+       var text = h("p", { class: "modal-text wh-prompt", text: prompt });
+       var sub = h("p", { class: "cx-capture-sub wh-capture-sub", text: "" });
+       var message = h("p", { class: "cx-capture-msg", role: "status", text: "" });
+@@ -748,6 +808,7 @@
+     }
+ 
+     function promptFor(id, phase) {
++      if (isShifter(id)) { return t("wheel.shifter.capture", { control: controlName(id) }); }
+       if (id === "steering") {
+         return phase === "right" ? t("wheel.prompt.steer_right") : t("wheel.prompt.steer_left");
+       }
+@@ -791,7 +852,7 @@
+     // or A on the pad opens this and waits for the button, the axis or the pedal to be pressed. Esc or Cancel closes it,
+     // Clear removes the control, Y clears it from the pad.
+     function bind(id) {
+-      if (state.capture || !drawing.items[id]) {
++      if (state.capture || (!drawing.items[id] && !shifterRows[id])) {
+         return;
+       }
+       if (locked()) {
+@@ -822,6 +883,7 @@
+         drawing.setCapturing(null);
+         call("cancel_wheel_capture").catch(function () {});
+         job.dialog.close();
++        if (shifterRows[id]) { shifterRows[id].map.focus({ preventScroll: true }); }
+         paintHints();
+         if (reason === "clear") {
+           clearOne(id);
+@@ -898,7 +960,7 @@
+     }
+ 
+     function clearOne(id) {
+-      if (state.capture || locked() || !drawing.items[id]) {
++      if (state.capture || locked() || (!drawing.items[id] && !shifterRows[id])) {
+         return;
+       }
+       if (!M.sourcesOf(config(), id).length) {
+diff --git a/launcher/crates/gt4l-tauri/ui/js/wheel-model.js b/launcher/crates/gt4l-tauri/ui/js/wheel-model.js
+index 0e1c2ffc..e5efc96f 100644
+--- a/launcher/crates/gt4l-tauri/ui/js/wheel-model.js
++++ b/launcher/crates/gt4l-tauri/ui/js/wheel-model.js
+@@ -244,6 +244,38 @@
+     return (whole > 0 ? "+" : "−") + Math.abs(whole) + "°";
+   }
+ 
++  var SHIFTER_POSITIONS = ["gear_1", "gear_2", "gear_3", "gear_4", "gear_5", "gear_6", "reverse"];
++
++  function shifterPosition(target) {
++    if (typeof target !== "string" || target.indexOf("shifter.") !== 0) { return null; }
++    var name = target.slice(8);
++    return SHIFTER_POSITIONS.indexOf(name) >= 0 ? name : null;
++  }
++
++  function shifterComplete(config) {
++    var bindings = config && config.shifter && config.shifter.bindings || {};
++    return SHIFTER_POSITIONS.every(function (name) { return !!bindings[name]; });
++  }
++
++  // Mirrors the native input validity contract; missing devices never mean neutral.
++  function shifterLive(config, live, primary) {
++    if (!config || !config.shifter || !config.shifter.enabled) { return { status: "off", gear: 0 }; }
++    if (!shifterComplete(config) || !(live || []).some(function (device) { return device.id === primary; })) {
++      return { status: "unavailable", gear: 0 };
++    }
++    var count = 0, gear = 0, available = true;
++    SHIFTER_POSITIONS.forEach(function (name, index) {
++      var text = config.shifter.bindings[name], source = parseSource(text);
++      var device = source && deviceOf(source, live, primary);
++      if (!device || source.kind === "axis") { available = false; return; }
++      var length = source.kind === "btn" ? device.button_count : source.kind === "hat" ? (device.hats || []).length : (device.axes || []).length;
++      if (typeof length !== "number" || source.index >= length) { available = false; return; }
++      if (sourcePressed(text, live, primary)) { count += 1; gear = index === 6 ? -1 : index + 1; }
++    });
++    if (!available) { return { status: "unavailable", gear: 0 }; }
++    return count > 1 ? { status: "ambiguous", gear: 0 } : { status: count ? "gear" : "neutral", gear: gear };
++  }
++
+   // The sources of a control: steering and pedals have one, a button slot a list.
+   function sourcesOf(config, target) {
+     if (!config) {
+@@ -255,6 +287,11 @@
+     if (PEDALS.indexOf(target) >= 0) {
+       return config[target] && config[target].source ? [config[target].source] : [];
+     }
++    var position = shifterPosition(target);
++    if (position) {
++      var binding = config.shifter && config.shifter.bindings && config.shifter.bindings[position];
++      return binding ? [binding] : [];
++    }
+     return ((config.buttons || {})[target] || []).filter(Boolean);
+   }
+ 
+@@ -315,6 +352,10 @@
+   }
+ 
+   GT4.wheelModel = {
++    SHIFTER_POSITIONS: SHIFTER_POSITIONS,
++    shifterPosition: shifterPosition,
++    shifterComplete: shifterComplete,
++    shifterLive: shifterLive,
+     CONTROLS: CONTROLS,
+     PEDALS: PEDALS,
+     WIZARD: WIZARD,
+diff --git a/launcher/crates/gt4l-tauri/ui/locales/en-US.json b/launcher/crates/gt4l-tauri/ui/locales/en-US.json
+index 65d6ac88..808c99d5 100644
+--- a/launcher/crates/gt4l-tauri/ui/locales/en-US.json
++++ b/launcher/crates/gt4l-tauri/ui/locales/en-US.json
+@@ -936,5 +936,23 @@
+   "rust.wheel.game_running": "The game is running: close it to change the wheel's controls or test the force.",
+   "rust.wheel.newer_file": "The wheel file was written by a newer GT4Recomp and is kept as it is. Update the launcher to change it.",
+   "rust.wheel.could_not_save": "The wheel settings could not be saved: {error}",
+-  "rust.wheel.unknown_template": "There is no wheel template named {name}."
++  "rust.wheel.unknown_template": "There is no wheel template named {name}.",
++  "wheel.shifter.title": "H-pattern shifting · Experimental",
++  "wheel.shifter.note": "Applies on the next Play. Uses automatic clutch; manual clutch is not included. Replays made with this mod may differ.",
++  "wheel.shifter.enable": "Enable H-pattern shifting",
++  "wheel.shifter.mapping_help": "Map all six gears and reverse. Return the lever to neutral before mapping each position. Select Manual transmission in GT4.",
++  "wheel.shifter.ready": "The gate between positions is neutral. Clear a position to turn this mod off.",
++  "wheel.shifter.map_first": "Map all six gears and reverse before enabling.",
++  "wheel.shifter.gear": "Gear {n}",
++  "wheel.shifter.reverse": "Reverse",
++  "wheel.shifter.map": "Map",
++  "wheel.shifter.clear_position": "Clear {control}",
++  "wheel.shifter.capture": "Select {control} on your shifter.",
++  "wheel.shifter.capture_help": "Start in neutral, then move the lever into this position.",
++  "wheel.shifter.selected": "Selected position: {gear}",
++  "wheel.shifter.running": "Close the game to change the shifter mapping.",
++  "wheel.shifter.status.off": "H-pattern shifting is off.",
++  "wheel.shifter.status.unavailable": "Shifter unavailable or mapping incomplete.",
++  "wheel.shifter.status.ambiguous": "Conflicting positions: check the mapping.",
++  "wheel.shifter.status.neutral": "Selected position: N"
+ }
+diff --git a/launcher/crates/gt4l-tauri/ui/locales/pt-BR.json b/launcher/crates/gt4l-tauri/ui/locales/pt-BR.json
+index cefc78a7..03cccac1 100644
+--- a/launcher/crates/gt4l-tauri/ui/locales/pt-BR.json
++++ b/launcher/crates/gt4l-tauri/ui/locales/pt-BR.json
+@@ -936,5 +936,23 @@
+   "rust.wheel.game_running": "O jogo está aberto: feche-o para mudar os controles do volante ou testar a força.",
+   "rust.wheel.newer_file": "O arquivo do volante foi criado por um GT4Recomp mais novo e foi mantido como está. Atualize o launcher para mudá-lo.",
+   "rust.wheel.could_not_save": "Não foi possível salvar as configurações do volante: {error}",
+-  "rust.wheel.unknown_template": "Não existe modelo de volante chamado {name}."
++  "rust.wheel.unknown_template": "Não existe modelo de volante chamado {name}.",
++  "wheel.shifter.title": "Câmbio em H · Experimental",
++  "wheel.shifter.note": "Vale no próximo Play. Usa embreagem automática; a embreagem manual ainda não está incluída. Replays feitos com este mod podem diferir.",
++  "wheel.shifter.enable": "Ativar câmbio em H",
++  "wheel.shifter.mapping_help": "Mapeie as seis marchas e a ré. Volte a alavanca ao ponto morto antes de mapear cada posição. Selecione transmissão Manual no GT4.",
++  "wheel.shifter.ready": "O espaço entre as posições é o ponto morto. Limpar uma posição desativa este mod.",
++  "wheel.shifter.map_first": "Mapeie as seis marchas e a ré antes de ativar.",
++  "wheel.shifter.gear": "Marcha {n}",
++  "wheel.shifter.reverse": "Ré",
++  "wheel.shifter.map": "Mapear",
++  "wheel.shifter.clear_position": "Limpar {control}",
++  "wheel.shifter.capture": "Selecione {control} na alavanca.",
++  "wheel.shifter.capture_help": "Comece no ponto morto e mova a alavanca para esta posição.",
++  "wheel.shifter.selected": "Posição selecionada: {gear}",
++  "wheel.shifter.running": "Feche o jogo para mudar o mapeamento do câmbio.",
++  "wheel.shifter.status.off": "O câmbio em H está desativado.",
++  "wheel.shifter.status.unavailable": "Câmbio indisponível ou mapeamento incompleto.",
++  "wheel.shifter.status.ambiguous": "Posições em conflito: confira o mapeamento.",
++  "wheel.shifter.status.neutral": "Posição selecionada: N"
+ }
+diff --git a/native/hshifter.cpp b/native/hshifter.cpp
+new file mode 100644
+index 00000000..3f52420e
+--- /dev/null
++++ b/native/hshifter.cpp
+@@ -0,0 +1,575 @@
++#include "hshifter.hpp"
++
++#include <array>
++#include <cmath>
++#include <cstdio>
++#include <cstring>
++#include <limits>
++
++namespace gt4::hshifter {
++namespace {
++
++constexpr std::size_t kGuestRamSize = 32u * 1024u * 1024u;
++constexpr std::uint32_t kLowestObject = 0x00100000u;
++constexpr std::uint32_t kBaseInputOffset = 0x123CCu;
++constexpr float kReverseSpeedLimit = 0.2778f;
++constexpr std::array<std::uint8_t, 4> kReplayMagic{'G', 'T', '4', 'H'};
++constexpr std::uint8_t kReplayVersion = 1;
++constexpr std::size_t kPacketSize = 32;
++constexpr std::size_t kMetadataSize = 6;
++
++#ifdef GT4_TARGET_SPEC2
++constexpr bool kSupportedTarget = false;
++#else
++constexpr bool kSupportedTarget = true;
++#endif
++
++enum class Rejection {
++  none, unfocused, invalid_input, unstable_gate, no_base, stale_base,
++  base_vtable, unsupported_race,
++  race_state, paused, frozen, race_ended, shift_inhibited, start_held, driver_override,
++  input_vtable, input_state, replay,
++  organization, car_list, car_pointer, scene_changed,
++  manual_transmission, engine, speed, gear, reverse_speed, reverse_type
++};
++
++const char *description(Rejection reason) {
++  switch (reason) {
++    case Rejection::none: return "active";
++    case Rejection::unfocused: return "window-unfocused";
++    case Rejection::invalid_input: return "input-unavailable";
++    case Rejection::unstable_gate: return "waiting-for-stable-gate";
++    case Rejection::no_base: return "no-race-update";
++    case Rejection::stale_base: return "race-update-not-current";
++    case Rejection::base_vtable: return "race-update-vtable-unrecognized";
++    case Rejection::unsupported_race: return "single-player-input-required";
++    case Rejection::race_state: return "race-not-live";
++    case Rejection::paused: return "race-paused";
++    case Rejection::frozen: return "race-frozen";
++    case Rejection::race_ended: return "race-ended";
++    case Rejection::shift_inhibited: return "original-shift-inhibit";
++    case Rejection::start_held: return "original-start-hold";
++    case Rejection::driver_override: return "original-driver-control";
++    case Rejection::input_vtable: return "race-input-vtable-unrecognized";
++    case Rejection::input_state: return "race-input-not-live";
++    case Rejection::replay: return "replay-input";
++    case Rejection::organization: return "invalid-race-organization";
++    case Rejection::car_list: return "invalid-car-list";
++    case Rejection::car_pointer: return "invalid-player-car";
++    case Rejection::scene_changed: return "player-car-changed";
++    case Rejection::manual_transmission: return "manual-transmission-required";
++    case Rejection::engine: return "invalid-engine-or-gear-count";
++    case Rejection::speed: return "invalid-drivetrain-speed";
++    case Rejection::gear: return "gear-unavailable-for-this-car";
++    case Rejection::reverse_speed: return "reverse-rejected-at-speed";
++    case Rejection::reverse_type: return "reverse-unsupported-for-this-drivetrain";
++  }
++  return "unknown";
++}
++
++struct State {
++  bool on = false;
++  bool have_frame = false;
++  bool focused = false;
++  bool input_valid = false;
++  bool have_pending = false;
++  bool stable = false;
++  int pending_gate = 0;
++  int gate = 0;
++  unsigned consecutive = 0;
++  std::uint64_t frame = 0;
++  std::uint32_t base = 0;
++  std::uint32_t base_org = 0;
++  std::uint64_t base_frame = 0;
++  std::uint32_t display = 0;
++  std::uint32_t context_car = 0;
++  std::uint32_t context_engine = 0;
++  std::uint32_t last_applied_car = 0;
++  bool last_was_neutral = false;
++  bool have_mode = false;
++  std::uint32_t mode = 0;
++  bool packet_active = false;
++  bool packet_replay = false;
++  int packet_gate = 0;
++  std::uint32_t packet_input = 0;
++  std::uint64_t packet_frame = 0;
++  std::uint64_t packet_generation = 0;
++  std::uint64_t applied_generation = 0;
++  bool prepared = false;
++  int prepared_gate = 0;
++  std::uint64_t prepared_frame = 0;
++  std::uint32_t cursor_input = 0;
++  std::uint32_t cursor = 0;
++  bool have_cursor = false;
++  Rejection last_rejection = Rejection::none;
++  bool logged_rejection = false;
++};
++
++State g;
++
++// All address arithmetic is widened before addition. Neither a wrapped guest
++// pointer nor a read crossing the end of RAM can become a valid host access.
++bool span(std::uint64_t address, std::size_t length, std::size_t size) {
++  return address >= kLowestObject && length <= size && address <= size - length;
++}
++
++bool object(std::uint64_t address, std::size_t length, std::size_t size) {
++  return (address & 3u) == 0 && span(address, length, size);
++}
++
++template <typename T>
++bool read(const std::uint8_t *ram, std::size_t size, std::uint64_t address, T &out) {
++  if (ram == nullptr || !span(address, sizeof(T), size)) return false;
++  std::memcpy(&out, ram + static_cast<std::size_t>(address), sizeof(T));
++  return true;
++}
++
++template <typename T>
++void write(std::uint8_t *ram, std::uint64_t address, T value) {
++  std::memcpy(ram + static_cast<std::size_t>(address), &value, sizeof(T));
++}
++
++void reset_stability() {
++  g.have_pending = false;
++  g.stable = false;
++  g.consecutive = 0;
++}
++
++void reset_samples() {
++  g.input_valid = false;
++  reset_stability();
++}
++
++void reset_application() {
++  g.packet_active = false;
++  g.prepared = false;
++  g.last_applied_car = 0;
++  g.last_was_neutral = false;
++  g.applied_generation = 0;
++}
++
++void report(Rejection reason) {
++  if (!g.logged_rejection || g.last_rejection != reason) {
++    std::fprintf(stderr, "[hshifter] context %s (base=0x%08X display=0x%08X frame=%llu)\n",
++                 description(reason), g.base, g.display,
++                 static_cast<unsigned long long>(g.frame));
++    g.last_rejection = reason;
++    g.logged_rejection = true;
++  }
++}
++
++bool rejected(Rejection reason) {
++  report(reason);
++  return false;
++}
++
++bool method(const std::uint8_t *ram, std::size_t size, std::uint64_t object_address,
++            std::uint32_t vptr_offset, std::uint32_t slot_offset, std::uint32_t expected) {
++  std::uint32_t table = 0, entry = 0;
++  return read(ram, size, object_address + vptr_offset, table) &&
++         object(table, static_cast<std::size_t>(slot_offset) + 4u, size) &&
++         read(ram, size, static_cast<std::uint64_t>(table) + slot_offset, entry) && entry == expected;
++}
++
++bool base_method(const std::uint8_t *ram, std::size_t size, std::uint32_t base) {
++  return method(ram, size, base, 0x64u, 0x3Cu, 0x00389638u) ||
++         method(ram, size, base, 0x64u, 0x3Cu, 0x0033C470u);
++}
++
++struct Player {
++  std::uint32_t input = 0;
++  bool replay = false;
++  std::uint32_t automobile = 0;
++  std::uint32_t engine = 0;
++  std::uint8_t gear = 0;
++  std::uint8_t gear_count = 0;
++  std::uint8_t drivetrain_type = 0;
++  float speed = 0.0f;
++};
++
++enum class Intent { host, packet };
++
++bool player(const std::uint8_t *ram, std::size_t size, Player &out,
++            Intent intent, bool control_guards = true) {
++  if (ram == nullptr || size < kGuestRamSize) return rejected(Rejection::car_pointer);
++  if (g.base == 0) return rejected(Rejection::no_base);
++  if (g.base_frame != g.frame) {
++    reset_stability();
++    return rejected(Rejection::stale_base);
++  }
++  if (!object(g.base, kBaseInputOffset + 0x1D0u, size) || !base_method(ram, size, g.base))
++    return rejected(Rejection::base_vtable);
++  // This getter is the proof that getInput(0x100) belongs to this single-player
++  // object, while other car indices use its dummy input. No HUD target heuristic.
++  if (!method(ram, size, g.base, 0x64u, 0x244u, 0x003D5EC0u))
++    return rejected(Rejection::unsupported_race);
++  std::uint32_t mode = 0, pause = 0, freeze = 0, ended = 0;
++  if (!read(ram, size, std::uint64_t(g.base) + 0xCC8u, mode))
++    return rejected(Rejection::race_state);
++  out.replay = mode >= 2;
++  if (intent == Intent::host && out.replay) return rejected(Rejection::replay);
++  if (!read(ram, size, std::uint64_t(g.base) + 0xCD8u, pause) || pause != 0)
++    return rejected(Rejection::paused);
++  if (!read(ram, size, std::uint64_t(g.base) + 0xD48u, freeze) || freeze != 0)
++    return rejected(Rejection::frozen);
++  // RacePS2Base::raceEnd (0x0033CCF0) sets this flag. The game's
++  // post-race driver must retain control even while the physical input is live.
++  if (!read(ram, size, std::uint64_t(g.base) + 0xD80u, ended) || (control_guards && ended != 0)) {
++    reset_stability();
++    return rejected(Rejection::race_ended);
++  }
++
++  const std::uint64_t input = std::uint64_t(g.base) + kBaseInputOffset;
++  out.input = static_cast<std::uint32_t>(input);
++  if (!method(ram, size, input, 0xD0u, 0x2Cu, 0x00426D50u))
++    return rejected(Rejection::input_vtable);
++  std::uint32_t input_mode = 0, replay = 0, input_enabled = 0;
++  if (!read(ram, size, input + 0x1C4u, input_mode) || input_mode != mode ||
++      !read(ram, size, input + 0x1CCu, input_enabled) || input_enabled == 0)
++    return rejected(Rejection::input_state);
++  // setRunMode (0x00426BF8) defines playback as mode >= 2, including
++  // result/replay phases above 3. Freeze/pause and the original driver guards
++  // still exclude game-owned control; mode alone never authorizes a shift.
++  if (!read(ram, size, input + 0x1C8u, replay) || replay != (out.replay ? 1u : 0u))
++    return rejected(Rejection::replay);
++
++  std::uint32_t organization = 0;
++  if (!read(ram, size, std::uint64_t(g.base) + 0x6Cu, organization) ||
++      !object(organization, 0x64u, size))
++    return rejected(Rejection::organization);
++
++  std::uint32_t cars = 0, count = 0, array = 0;
++  if (!read(ram, size, std::uint64_t(organization) + 0x60u, cars) || !object(cars, 12u, size) ||
++      !read(ram, size, cars, count) || count == 0 || count > 64 ||
++      !read(ram, size, std::uint64_t(cars) + 8u, array) ||
++      !object(array, static_cast<std::size_t>(count) * 4u, size))
++    return rejected(Rejection::car_list);
++  unsigned owners = 0;
++  for (std::uint32_t index = 0; index < count; ++index) {
++    std::uint32_t record = 0, record_input = 0;
++    if (!read(ram, size, std::uint64_t(array) + std::uint64_t(index) * 4u, record) ||
++        !object(record, 0x3440u, size) ||
++        !read(ram, size, std::uint64_t(record) + 0x343Cu, record_input))
++      return rejected(Rejection::car_pointer);
++    if (record_input != input) continue;
++    std::uint32_t automobile_input = 0;
++    if (++owners > 1 ||
++        !read(ram, size, std::uint64_t(record) + 0x18u, out.automobile) ||
++        !object(out.automobile, 0x644u, size) ||
++        !read(ram, size, std::uint64_t(out.automobile) + 0x0Cu, automobile_input) || automobile_input != input)
++      return rejected(Rejection::car_pointer);
++  }
++  if (owners != 1) return rejected(Rejection::car_pointer);
++
++  // These original dynamics flags precede the manual selectors: +0x5BE is
++  // the halfword checked by 0x0036C8E8 / 0x00351EB0; +0x5C0 is held by
++  // DynamicsConductor's start countdown (0x0034DD90) until this car is released.
++  // Check them in the common path so neither hook overrides a game-owned shift.
++  std::uint16_t shift_inhibited = 0;
++  std::uint8_t start_held = 0;
++  if (!read(ram, size, std::uint64_t(out.automobile) + 0x5BEu, shift_inhibited) ||
++      (control_guards && shift_inhibited != 0)) {
++    reset_stability();
++    return rejected(Rejection::shift_inhibited);
++  }
++  if (!read(ram, size, std::uint64_t(out.automobile) + 0x5C0u, start_held) ||
++      (control_guards && start_held != 0)) {
++    reset_stability();
++    return rejected(Rejection::start_held);
++  }
++
++  // Match the original selector's control override at 0x0036C918: mode 1
++  // or any nonzero driver state bypasses the player's configured selector.
++  // This includes the pre-start "press the accelerator" state (1) before
++  // the countdown hold is set, and the goal-line transition to state 5
++  // (0x00357D00 -> 0x00343D78 -> 0x003454A8 -> 0x00464C38), before raceEnd.
++  std::int8_t control_mode = 0;
++  std::uint8_t driver_state = 0;
++  if (!read(ram, size, std::uint64_t(out.automobile) + 0x56Au, control_mode) ||
++      !read(ram, size, std::uint64_t(out.automobile) + 0x56Bu, driver_state) ||
++      (control_guards && (control_mode == 1 || driver_state != 0))) {
++    reset_stability();
++    return rejected(Rejection::driver_override);
++  }
++
++  std::uint8_t control_type = 0;
++  // The original selector uses 0 for manual C160, 1 for manual C690
++  // (the player's stock MT with a shift delay), and 6 for full manual.
++  // Type 2 selects C160 with its automatic flag and remains excluded.
++  if (!read(ram, size, std::uint64_t(out.automobile) + 0x546u, control_type) ||
++      (control_type != 0 && control_type != 1 && control_type != 6))
++    return rejected(Rejection::manual_transmission);
++  if (!read(ram, size, std::uint64_t(out.automobile) + 0x10u, out.engine) ||
++      !object(out.engine, 0x237u, size) ||
++      !read(ram, size, std::uint64_t(out.engine) + 0x236u, out.gear_count) ||
++      out.gear_count == 0 || out.gear_count > 8 ||
++      !read(ram, size, std::uint64_t(out.engine) + 0x32u, out.drivetrain_type))
++    return rejected(Rejection::engine);
++  if (!read(ram, size, std::uint64_t(out.automobile) + 0x640u, out.speed) || !std::isfinite(out.speed))
++    return rejected(Rejection::speed);
++  if (!read(ram, size, std::uint64_t(out.automobile) + 0x624u, out.gear) || out.gear > out.gear_count)
++    return rejected(Rejection::gear);
++
++  if (g.context_car != 0 && (g.context_car != out.automobile || g.context_engine != out.engine)) {
++    g.context_car = out.automobile;
++    g.context_engine = out.engine;
++    reset_stability();
++    reset_application();
++    // A recorded packet is already tied to this freshly validated input owner.
++    // Do not lose its first directive when replay allocates a new Automobile.
++    // Only a new live host selection needs an additional debounce interval.
++    if (intent == Intent::host) return rejected(Rejection::scene_changed);
++  }
++  g.context_car = out.automobile;
++  g.context_engine = out.engine;
++  if (intent == Intent::host) {
++    if (!g.on) return false;
++    if (!g.focused) return rejected(Rejection::unfocused);
++    if (!g.input_valid) return rejected(Rejection::invalid_input);
++    if (!g.stable) return rejected(Rejection::unstable_gate);
++  }
++  return true;
++}
++
++bool target(const Player &car, int gate, int &gear) {
++  if (gate == 0) {
++    gear = car.gear;  // No fictitious neutral gear byte is written.
++    return true;
++  }
++  if (gate == -1) {
++    if (car.drivetrain_type == 4) return rejected(Rejection::reverse_type);
++    if (car.gear != 0 && std::abs(car.speed) >= kReverseSpeedLimit)
++      return rejected(Rejection::reverse_speed);
++    gear = 0;
++    return true;
++  }
++  if (gate < 1 || gate > car.gear_count) return rejected(Rejection::gear);
++  gear = gate;
++  return true;
++}
++
++bool packet_target(const std::uint8_t *ram, std::size_t size,
++                   std::uint32_t automobile, Player &car, int &desired) {
++  return g.packet_active && g.packet_frame == g.frame &&
++         player(ram, size, car, Intent::packet) && car.automobile == automobile &&
++         car.input == g.packet_input && car.replay == g.packet_replay &&
++         (car.replay || g.on) && target(car, g.packet_gate, desired);
++}
++
++}  // namespace
++
++void configure(bool on) {
++  g = {};
++#ifdef GT4_TARGET_SPEC2
++  if (on) std::fprintf(stderr, "[hshifter] unsupported target: this mod requires GT4 NTSC-U v2.00\n");
++#else
++  g.on = on;
++  if (on) std::fprintf(stderr, "[hshifter] experimental direct gears enabled; automatic clutch, single-player only\n");
++#endif
++}
++
++bool enabled() { return g.on; }
++
++void sample(bool valid, int gate, std::uint64_t frame, bool focused) {
++  if (!kSupportedTarget) return;
++  const bool consecutive_frame = g.have_frame && g.frame != std::numeric_limits<std::uint64_t>::max() &&
++                                 frame == g.frame + 1;
++  const bool duplicate = g.have_frame && frame == g.frame;
++  g.frame = frame;
++  g.have_frame = true;
++  g.focused = focused;
++  if (!g.on || !valid || !focused || gate < -1 || gate > 6) {
++    reset_samples();
++    return;
++  }
++  if (duplicate) return;  // Repeated calls in one VBlank cannot satisfy debounce.
++  g.input_valid = true;
++  if (!consecutive_frame || !g.have_pending || gate != g.pending_gate) {
++    g.pending_gate = gate;
++    g.have_pending = true;
++    g.consecutive = 1;
++    g.stable = false;
++    return;
++  }
++  if (g.consecutive < 2) ++g.consecutive;
++  if (g.consecutive == 2) {
++    g.gate = gate;
++    g.stable = true;
++  }
++}
++
++void note_race_update(const std::uint8_t *ram, std::size_t size, std::uint32_t self) {
++  if (!kSupportedTarget) return;
++  std::uint32_t organization = 0, mode = 0, pause = 0, freeze = 0;
++  if (!object(self, 0xD4Cu, size) || !base_method(ram, size, self) ||
++      !read(ram, size, std::uint64_t(self) + 0x6Cu, organization)) {
++    g.base = 0;
++    reset_samples();
++    reset_application();
++    return;
++  }
++  if (g.base != 0 && (g.base != self || g.base_org != organization ||
++      g.frame < g.base_frame || g.frame - g.base_frame > 1)) {
++    reset_stability();
++    reset_application();
++    g.have_cursor = false;
++  }
++  g.base = self;
++  g.base_org = organization;
++  g.base_frame = g.frame;
++  if (!read(ram, size, std::uint64_t(self) + 0xCC8u, mode) ||
++      !read(ram, size, std::uint64_t(self) + 0xCD8u, pause) || pause != 0 ||
++      !read(ram, size, std::uint64_t(self) + 0xD48u, freeze) || freeze != 0) {
++    reset_stability();
++    reset_application();
++  }
++  if (g.have_mode && g.mode != mode) {
++    reset_samples();
++    reset_application();
++    g.have_cursor = false;
++  }
++  g.have_mode = true;
++  g.mode = mode;
++  if (mode >= 2) reset_samples();
++}
++
++void note_race_display(const std::uint8_t *ram, std::size_t size, std::uint32_t self) {
++  if (!kSupportedTarget) return;
++  g.display = object(self, 0x30u, size) && method(ram, size, self, 0, 0x14u, 0x0039DBB8u) ? self : 0;
++}
++
++void record_control_packet(std::uint8_t *ram, std::size_t size, std::uint32_t input) {
++  if (!kSupportedTarget) return;
++  if (std::uint64_t(input) != std::uint64_t(g.base) + kBaseInputOffset) return;
++  g.prepared = false;
++  if (!g.on || !object(input, 0x1D0u, size)) return;
++  Player car;
++  if (!player(ram, size, car, Intent::packet, false) || car.replay || car.input != input) return;
++  const std::uint64_t packet = std::uint64_t(input) + 0x150u;
++  const std::uint64_t previous = std::uint64_t(input) + 0xF4u;
++  std::uint8_t count = 0;
++  if (!object(packet, kPacketSize, size) || !object(previous, kPacketSize, size) ||
++      !read(ram, size, packet + 3u, count) || (count != 4 && count != 6)) return;
++  // fetch clears the live packet, but the decoder retains extension bytes
++  // beyond count. Match the encoder's inactive raw tail to its own preceding
++  // packet (Recorder at Input+DC, previous packet at +24), including a
++  // NO_OVERRIDE packet. Otherwise a later extension-length increase corrupts
++  // native delta decoding even when the current prefix is unchanged.
++  std::memcpy(ram + packet + 16u + count, ram + previous + 16u + count, 16u - count);
++  std::uint32_t cursor = 0;
++  if (!read(ram, size, std::uint64_t(input) + 0x11Cu, cursor)) return;
++  // The same race/input addresses can be reused on retry. Detect the native
++  // recorder reset before annotating, so an old debounced host gate cannot be
++  // recorded as the first directive of a fresh run.
++  if (g.have_cursor && g.cursor_input == input && cursor < g.cursor) {
++    reset_application();
++    reset_stability();
++  }
++  int desired = 0;
++  if (!player(ram, size, car, Intent::host) || car.input != input ||
++      !target(car, g.gate, desired)) return;
++  // The first 4/6 bytes contain native conductor/B-Spec commands. Append only
++  // inside the packet's 16-byte extension. Retain the raw appended tail after
++  // recording: the native delta codec copies all 32 encoder-state bytes, while
++  // its decoder updates only count extension bytes and retains its old tail.
++  const std::uint64_t metadata = packet + 16u + count;
++  std::memcpy(ram + metadata, kReplayMagic.data(), kReplayMagic.size());
++  write<std::uint8_t>(ram, metadata + 4u, kReplayVersion);
++  write<std::uint8_t>(ram, metadata + 5u, static_cast<std::uint8_t>(g.gate + 1));
++  write<std::uint8_t>(ram, packet + 3u, static_cast<std::uint8_t>(count + kMetadataSize));
++  g.prepared = true;
++  g.prepared_gate = g.gate;
++  g.prepared_frame = g.frame;
++}
++
++void consume_control_packet(std::uint8_t *ram, std::size_t size, std::uint32_t input) {
++  if (!kSupportedTarget) return;
++  // Other cars/ghosts may fetch controls between this player's input and
++  // physics. Their packets cannot invalidate the player's pending directive.
++  if (std::uint64_t(input) != std::uint64_t(g.base) + kBaseInputOffset) return;
++  const bool prepared = g.prepared && g.prepared_frame == g.frame;
++  const int prepared_gate = g.prepared_gate;
++  g.prepared = false;
++  // Absence is an explicit NO_OVERRIDE directive, including another packet in
++  // the same VBlank. Never allow an earlier replay gate to survive validation.
++  g.packet_active = false;
++  if (++g.packet_generation == 0) reset_application();
++  if (!object(input, 0x1D0u, size)) return;
++  Player car;
++  if (!player(ram, size, car, Intent::packet, false) || car.input != input) {
++    return;
++  }
++  std::uint32_t cursor = 0;
++  if (!read(ram, size, std::uint64_t(input) + 0x11Cu, cursor)) return;
++  if (g.have_cursor && g.cursor_input == input && cursor < g.cursor) {
++    reset_application();
++    reset_stability();
++  }
++  g.cursor_input = input;
++  g.cursor = cursor;
++  g.have_cursor = true;
++  const std::uint64_t packet = std::uint64_t(input) + 0x150u;
++  std::uint8_t count = 0, version = 0, encoded_gate = 0;
++  if (!object(packet, kPacketSize, size) || !read(ram, size, packet + 3u, count) ||
++      (count != 4 + kMetadataSize && count != 6 + kMetadataSize)) {
++    return;
++  }
++  const auto native_count = static_cast<std::uint8_t>(count - kMetadataSize);
++  const std::uint64_t metadata = packet + 16u + native_count;
++  if (std::memcmp(ram + metadata, kReplayMagic.data(), kReplayMagic.size()) != 0 ||
++      !read(ram, size, metadata + 4u, version) || version != kReplayVersion ||
++      !read(ram, size, metadata + 5u, encoded_gate) || encoded_gate > 7) {
++    return;
++  }
++  if (!car.replay && (!g.on || !prepared || int(encoded_gate) - 1 != prepared_gate)) return;
++  g.packet_active = true;
++  g.packet_replay = car.replay;
++  g.packet_gate = int(encoded_gate) - 1;
++  g.packet_input = input;
++  g.packet_frame = g.frame;
++  write<std::uint8_t>(ram, packet + 3u, native_count);
++}
++
++void before_drivetrain(std::uint8_t *ram, std::size_t size, std::uint32_t automobile) {
++  if (!kSupportedTarget) return;
++  Player car;
++  int desired = 0;
++  if (!packet_target(ram, size, automobile, car, desired)) return;
++  report(Rejection::none);
++  const bool neutral = g.packet_gate == 0;
++  const bool leaving_neutral = g.last_applied_car == automobile && g.last_was_neutral && !neutral;
++  const std::uint64_t address = automobile;
++  if (neutral) {
++    write<std::uint8_t>(ram, address + 0x626u, 0);
++    write<float>(ram, address + 0x618u, 0.0f);
++  } else if (desired != car.gear || leaving_neutral) {
++    // Reuse the game's automatic shift states; no manual pedal is evaluated.
++    write<std::uint8_t>(ram, address + 0x626u, desired == 0 || car.gear == 0 ? 2 : 3);
++    write<float>(ram, address + 0x618u, 1.0f);
++    write<std::uint8_t>(ram, address + 0x624u, static_cast<std::uint8_t>(desired));
++  }
++  write<std::uint8_t>(ram, address + 0x566u, 0);
++  write<std::uint8_t>(ram, address + 0x567u, 0);
++  write<std::uint8_t>(ram, address + 0x62Au, 0);
++  if (desired != car.gear || neutral != (g.last_applied_car == automobile && g.last_was_neutral) ||
++      leaving_neutral) {
++    std::fprintf(stderr, "[hshifter] car=0x%08X gear=%u -> %d gate=%s drivetrain-speed=%.3f\n",
++                 automobile, unsigned(car.gear), desired, neutral ? "N" : (g.packet_gate == -1 ? "R" : "forward"),
++                 double(car.speed));
++  }
++  g.last_applied_car = automobile;
++  g.last_was_neutral = neutral;
++  g.applied_generation = g.packet_generation;
++}
++
++std::uint64_t writer_target(const std::uint8_t *ram, std::size_t size,
++                            std::uint32_t automobile, std::uint64_t original) {
++  if (!kSupportedTarget) return original;
++  Player car;
++  int desired = 0;
++  if (g.applied_generation != g.packet_generation || g.last_applied_car != automobile ||
++      !packet_target(ram, size, automobile, car, desired)) return original;
++  return static_cast<std::uint64_t>(desired);
++}
++
++}  // namespace gt4::hshifter
+diff --git a/native/hshifter.hpp b/native/hshifter.hpp
+new file mode 100644
+index 00000000..1ebeebe9
+--- /dev/null
++++ b/native/hshifter.hpp
+@@ -0,0 +1,44 @@
++#pragma once
++// Direct H-pattern gears for the verified GT4 NTSC-U v2.00 single-player path.
++// Transmission field research: luanantony, upstream PR #255, commit b4f0fab.
++// This implementation uses host state, fresh context validation and AOT hooks;
++// it does not use the PR's cached car pointer or guest parameter block.
++
++#include <cstddef>
++#include <cstdint>
++
++namespace gt4::hshifter {
++
++// The mod is opt-in. Spec II is deliberately unsupported by this address map.
++void configure(bool enabled);
++bool enabled();
++
++// One host sample per VBlank. Gates: -1 reverse, 0 neutral, 1..6 forward.
++// A disconnected, ambiguous or unfocused input is invalid, never neutral.
++void sample(bool valid, int gate, std::uint64_t frame, bool focused);
++
++// AOT entry hooks. Every write requires a current RaceBase::update and a fresh
++// match between the physical RaceInput and the CarRecord/Automobile owner.
++void note_race_update(const std::uint8_t *ram, std::size_t size, std::uint32_t self);
++// Optional diagnostic observer; HUD target or visibility never grants ownership.
++void note_race_display(const std::uint8_t *ram, std::size_t size, std::uint32_t self);
++
++// Verified RaceInput::getAutomobileControl sites, before recordControl and before
++// its final 32-byte packet copy respectively. Record stable live intent in the
++// native extension; consume that same packet for live play and saved playback.
++// Playback with valid metadata works without an attached wheel or a live mod
++// setting. Stock/malformed packets never grant direct-gear control.
++void record_control_packet(std::uint8_t *ram, std::size_t size, std::uint32_t input);
++void consume_control_packet(std::uint8_t *ram, std::size_t size, std::uint32_t input);
++
++// Runs after the game's automatic clutch update, before drivetrain forces.
++// Neutral opens that clutch without interpreting a manual clutch pedal.
++void before_drivetrain(std::uint8_t *ram, std::size_t size, std::uint32_t automobile);
++
++// The real guest gear writer still runs, including its drivetrain restrictions.
++// Its argument is held at the selected gate so later selectors cannot insert
++// intermediate gears. An ineligible call returns its original argument exactly.
++std::uint64_t writer_target(const std::uint8_t *ram, std::size_t size,
++                            std::uint32_t automobile, std::uint64_t original);
++
++}  // namespace gt4::hshifter
+diff --git a/native/hshifter_fixture.cpp b/native/hshifter_fixture.cpp
+new file mode 100644
+index 00000000..98d382ed
+--- /dev/null
++++ b/native/hshifter_fixture.cpp
+@@ -0,0 +1,624 @@
++#include "hshifter.hpp"
++
++#include <algorithm>
++#include <array>
++#include <cmath>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <limits>
++#include <vector>
++
++namespace {
++
++unsigned checks = 0;
++
++void check(bool condition, const char *message) {
++  ++checks;
++  if (!condition) {
++    std::fprintf(stderr, "hshifter fixture failed: %s\n", message);
++    std::exit(1);
++  }
++}
++
++struct Game {
++  using Packet = std::array<std::uint8_t, 32>;
++  static constexpr std::uint32_t base = 0x01000000u;
++  static constexpr std::uint32_t base_table = 0x00682000u;
++  static constexpr std::uint32_t input_table = 0x00686000u;
++  static constexpr std::uint32_t input = base + 0x123CCu;
++  static constexpr std::uint32_t packet = input + 0x150u;
++  static constexpr std::uint32_t org = 0x01200000u;
++  static constexpr std::uint32_t cars = 0x01201000u;
++  static constexpr std::uint32_t array = 0x01202000u;
++  static constexpr std::uint32_t record = 0x01210000u;
++  static constexpr std::uint32_t ai_record = 0x01220000u;
++  static constexpr std::uint32_t automobile = 0x01300000u;
++  static constexpr std::uint32_t other_car = 0x01500000u;
++  static constexpr std::uint32_t engine = 0x01400000u;
++  std::vector<std::uint8_t> ram = std::vector<std::uint8_t>(32u * 1024u * 1024u);
++
++  template <typename T>
++  void put(std::uint32_t address, T value) {
++    check(std::uint64_t(address) + sizeof(T) <= ram.size(), "fixture write is in RAM");
++    std::memcpy(ram.data() + address, &value, sizeof(T));
++  }
++
++  template <typename T>
++  T get(std::uint32_t address) const {
++    T value{};
++    std::memcpy(&value, ram.data() + address, sizeof(T));
++    return value;
++  }
++
++  Game() {
++    put<std::uint32_t>(base + 0x64u, base_table);
++    put<std::uint32_t>(base_table + 0x3Cu, 0x0033C470u);
++    put<std::uint32_t>(base_table + 0x244u, 0x003D5EC0u);
++    put<std::uint32_t>(base + 0x6Cu, org);
++    put<std::uint32_t>(input + 0xD0u, input_table);
++    put<std::uint32_t>(input_table + 0x2Cu, 0x00426D50u);
++    put<std::uint32_t>(input + 0x1CCu, 1);
++    put<std::uint8_t>(packet + 3u, 6);
++    put<std::uint32_t>(org + 0x60u, cars);
++    put<std::uint32_t>(cars, 2);
++    put<std::uint32_t>(cars + 8u, array);
++    put<std::uint32_t>(array, record);
++    put<std::uint32_t>(array + 4u, ai_record);
++    put<std::uint32_t>(record + 0x343Cu, input);
++    put<std::uint32_t>(record + 0x18u, automobile);
++    put<std::uint32_t>(ai_record + 0x343Cu, 0x00622B60u);  // Dummy input is never the player.
++    put<std::uint32_t>(ai_record + 0x18u, other_car);
++    put<std::uint32_t>(automobile + 0x0Cu, input);
++    put<std::uint32_t>(other_car + 0x0Cu, 0x00622B60u);
++    put<std::uint32_t>(automobile + 0x10u, engine);
++    put<std::uint8_t>(automobile + 0x546u, 6);
++    put<std::uint8_t>(automobile + 0x624u, 6);
++    put<std::uint8_t>(automobile + 0x626u, 1);
++    put<float>(automobile + 0x618u, 1.0f);
++    put<std::uint8_t>(engine + 0x236u, 6);
++    gt4::hshifter::configure(true);
++  }
++
++  void tick(int gate, std::uint64_t frame, bool valid = true, bool focused = true, bool context = true) {
++    gt4::hshifter::sample(valid, gate, frame, focused);
++    if (context) gt4::hshifter::note_race_update(ram.data(), ram.size(), base);
++    gt4::hshifter::record_control_packet(ram.data(), ram.size(), input);
++    const auto count = get<std::uint8_t>(packet + 3u);
++    if (gt4::hshifter::enabled() && (count == 10 || count == 12))
++      std::memcpy(ram.data() + input + 0xF4u, ram.data() + packet, 32);
++    gt4::hshifter::consume_control_packet(ram.data(), ram.size(), input);
++    gt4::hshifter::before_drivetrain(ram.data(), ram.size(), automobile);
++  }
++
++  void prime(int gate = 6) {
++    tick(gate, 1);
++    tick(gate, 2);
++  }
++
++  Packet control_packet() const {
++    Packet result{};
++    std::memcpy(result.data(), ram.data() + packet, result.size());
++    return result;
++  }
++
++  void control_packet(const Packet &value) {
++    std::memcpy(ram.data() + packet, value.data(), value.size());
++  }
++
++  void run_mode(std::uint32_t mode) {
++    put<std::uint32_t>(base + 0xCC8u, mode);
++    put<std::uint32_t>(input + 0x1C4u, mode);
++    put<std::uint32_t>(input + 0x1C8u, mode >= 2 ? 1u : 0u);
++  }
++
++  Packet record_packet(int gate, std::uint64_t frame, bool valid = true, bool focused = true) {
++    gt4::hshifter::sample(valid, gate, frame, focused);
++    gt4::hshifter::note_race_update(ram.data(), ram.size(), base);
++    gt4::hshifter::record_control_packet(ram.data(), ram.size(), input);
++    const auto recorded = control_packet();
++    std::memcpy(ram.data() + input + 0xF4u, recorded.data(), recorded.size());
++    // The native compressor advances its cursor before the consume site.
++    put<std::uint32_t>(input + 0x11Cu, static_cast<std::uint32_t>(frame));
++    gt4::hshifter::consume_control_packet(ram.data(), ram.size(), input);
++    gt4::hshifter::before_drivetrain(ram.data(), ram.size(), automobile);
++    return recorded;
++  }
++
++  void replay(const Packet &value, std::uint64_t frame, bool host_valid = false, int host_gate = 6) {
++    gt4::hshifter::sample(host_valid, host_gate, frame, false);
++    gt4::hshifter::note_race_update(ram.data(), ram.size(), base);
++    control_packet(value);
++    put<std::uint32_t>(input + 0x11Cu, static_cast<std::uint32_t>(frame));
++    gt4::hshifter::consume_control_packet(ram.data(), ram.size(), input);
++    gt4::hshifter::before_drivetrain(ram.data(), ram.size(), automobile);
++  }
++
++  std::uint8_t gear() const { return get<std::uint8_t>(automobile + 0x624u); }
++  std::uint8_t clutch() const { return get<std::uint8_t>(automobile + 0x626u); }
++  float engagement() const { return get<float>(automobile + 0x618u); }
++
++  template <typename F>
++  void unchanged(F action, const char *message) {
++    const auto before = ram;
++    action();
++    check(ram == before, message);
++  }
++};
++
++#ifndef GT4_TARGET_SPEC2
++void direct_gears_and_writer() {
++  Game game;
++  game.prime();
++  std::array<unsigned, 4> seen{game.gear(), 0, 0, 0};
++  game.tick(0, 3);  // Crossing the neutral gate for one frame must not select it.
++  seen[1] = game.gear();
++  game.tick(4, 4);
++  seen[2] = game.gear();
++  game.tick(4, 5);
++  seen[3] = game.gear();
++  check(seen == std::array<unsigned, 4>{6, 6, 6, 4}, "sixth becomes fourth without fifth");
++  check(game.clutch() == 3 && game.engagement() == 1.0f, "a forward change uses the automatic syncing state");
++  check(gt4::hshifter::writer_target(game.ram.data(), game.ram.size(), Game::automobile, 5) == 4,
++        "a later selector cannot reintroduce fifth");
++  check(game.get<std::uint8_t>(Game::automobile + 0x566u) == 0 &&
++        game.get<std::uint8_t>(Game::automobile + 0x567u) == 0 &&
++        game.get<std::uint8_t>(Game::automobile + 0x62Au) == 0, "sequential requests are cleared");
++}
++
++void disabled_identity() {
++  Game game;
++  game.prime();
++  gt4::hshifter::configure(false);
++  check(!gt4::hshifter::enabled(), "configure false disables the mod");
++  game.unchanged([&] {
++    game.tick(4, 3);
++    gt4::hshifter::note_race_display(game.ram.data(), game.ram.size(), 0xFFFFFFFFu);
++    check(gt4::hshifter::writer_target(game.ram.data(), game.ram.size(), Game::automobile,
++                                     0x123456789ABCDEF0ull) == 0x123456789ABCDEF0ull,
++          "disabled writer preserves all original argument bits");
++  }, "disabled hooks leave the entire guest RAM identical");
++}
++
++void debounce_disconnect_and_focus() {
++  Game game;
++  game.prime();
++  game.unchanged([&] { game.tick(4, 3); game.tick(4, 3); }, "duplicate samples in a VBlank do not satisfy debounce");
++  game.unchanged([&] { game.tick(4, 4, false); game.tick(4, 5, false); }, "disconnection never implies neutral");
++  game.unchanged([&] { game.tick(4, 6, true, false); game.tick(4, 7, true, false); }, "unfocused input cannot write");
++  game.unchanged([&] { game.tick(4, 8); }, "reconnection needs a fresh first sample");
++  game.tick(4, 9);
++  check(game.gear() == 4, "two new samples restore direct shifting");
++  game.unchanged([&] { game.tick(7, 10); game.tick(-2, 11); }, "out-of-contract host gates cannot write");
++}
++
++void physical_input_ownership() {
++  Game game;
++  // Put the physical player second in Cars. Ownership follows the RaceInput,
++  // never index zero, a HUD target, or a cached Automobile address.
++  game.put<std::uint32_t>(Game::array, Game::ai_record);
++  game.put<std::uint32_t>(Game::array + 4u, Game::record);
++  game.prime();
++  game.unchanged([&] {
++    gt4::hshifter::before_drivetrain(game.ram.data(), game.ram.size(), Game::other_car);
++    check(gt4::hshifter::writer_target(game.ram.data(), game.ram.size(), Game::other_car, 3) == 3,
++          "AI writer retains its original target");
++  }, "AI RAM stays unchanged");
++  game.tick(4, 3);
++  game.tick(4, 4);
++  check(game.gear() == 4, "the unique physical input owner can be shifted at any array index");
++
++  game.put<std::uint32_t>(Game::ai_record + 0x343Cu, Game::input);
++  game.unchanged([&] { game.tick(3, 5); game.tick(3, 6); }, "duplicate input ownership fails closed");
++}
++
++void live_state_guards() {
++  const std::array<std::uint32_t, 7> fields{
++    Game::base + 0xCC8u, Game::base + 0xCD8u, Game::base + 0xD48u,
++    Game::input + 0x1C4u, Game::input + 0x1C8u, Game::input + 0x1CCu,
++    Game::base_table + 0x244u
++  };
++  const std::array<std::uint32_t, 7> invalid{2, 1, 1, 2, 1, 0, 0x003D1234u};
++  for (std::size_t i = 0; i < fields.size(); ++i) {
++    Game game;
++    game.prime();
++    game.put<std::uint32_t>(fields[i], invalid[i]);
++    game.unchanged([&] { game.tick(4, 3); game.tick(4, 4); }, "menu/pause/freeze/replay/nonplayer input cannot write");
++  }
++  Game game;
++  game.prime();
++  game.unchanged([&] { game.tick(4, 3, true, true, false); game.tick(4, 4, true, true, false); },
++                 "an old race update is insufficient");
++  game.unchanged([&] { game.tick(4, 5); game.tick(4, 6); }, "a stale context clears previous debounce");
++  game.tick(4, 7);
++  check(game.gear() == 4, "fresh context and fresh samples restore shifting");
++
++  Game gap;
++  gap.prime();
++  for (std::uint64_t frame = 3; frame <= 6; ++frame) gt4::hshifter::sample(true, 4, frame, true);
++  gap.unchanged([&] { gap.tick(4, 7); gap.tick(4, 8); },
++                "a recycled race object after a gap needs fresh live samples");
++  gap.tick(4, 9);
++  check(gap.gear() == 4, "new live samples qualify a recycled race context");
++}
++
++void malformed_pointers_and_revalidation() {
++  const std::array<std::uint32_t, 6> pointers{
++    Game::base + 0x6Cu, Game::org + 0x60u, Game::cars + 8u, Game::array,
++    Game::record + 0x18u, Game::automobile + 0x10u
++  };
++  for (const auto value : {0xFFFFFFFCu, 0xFFFFFFFFu, 0x02000000u, 0x00000004u, 0x01300001u}) {
++    for (const auto location : pointers) {
++      Game game;
++      game.prime();
++      game.put<std::uint32_t>(location, value);
++      game.unchanged([&] { game.tick(4, 3); game.tick(4, 4); }, "malformed and overflowing pointers fail closed");
++    }
++  }
++  Game game;
++  game.prime();
++  game.put<std::uint32_t>(Game::automobile + 0x0Cu, 0x00622B60u);
++  game.unchanged([&] { game.tick(4, 3); game.tick(4, 4); }, "Automobile must agree with CarRecord input ownership");
++  game.put<std::uint32_t>(Game::automobile + 0x0Cu, Game::input);
++  game.put<std::uint32_t>(Game::record + 0x18u, Game::other_car);
++  game.put<std::uint32_t>(Game::other_car + 0x0Cu, Game::input);
++  game.put<std::uint32_t>(Game::other_car + 0x10u, Game::engine);
++  game.put<std::uint8_t>(Game::other_car + 0x546u, 6);
++  game.put<std::uint8_t>(Game::other_car + 0x624u, 2);
++  const auto before = game.ram;
++  gt4::hshifter::before_drivetrain(game.ram.data(), game.ram.size(), Game::automobile);
++  check(game.ram == before, "a moved car never leaves a stale pointer writable");
++}
++
++void neutral_reverse_and_limits() {
++  Game game;
++  game.prime();
++  game.tick(0, 3);
++  game.tick(0, 4);
++  check(game.gear() == 6 && game.clutch() == 0 && game.engagement() == 0.0f,
++        "neutral opens the automatic clutch and retains a valid physical gear");
++  check(gt4::hshifter::writer_target(game.ram.data(), game.ram.size(), Game::automobile, 5) == 6,
++        "neutral prevents an intermediate physical gear");
++  game.tick(6, 5);
++  game.tick(6, 6);
++  check(game.gear() == 6 && game.clutch() == 3 && game.engagement() == 1.0f,
++        "leaving neutral reengages even when the numerical gear is unchanged");
++  game.put<float>(Game::automobile + 0x640u, 5.0f);
++  game.unchanged([&] { game.tick(-1, 7); game.tick(-1, 8); }, "reverse is rejected while moving forward");
++  game.put<float>(Game::automobile + 0x640u, -5.0f);
++  game.unchanged([&] { game.tick(-1, 9); }, "reverse entry is rejected while rolling backward too");
++  game.put<float>(Game::automobile + 0x640u, 0.0f);
++  game.tick(-1, 10);
++  check(game.gear() == 0 && game.clutch() == 2, "reverse can engage at rest");
++  game.put<float>(Game::automobile + 0x640u, -5.0f);
++  game.tick(-1, 11);
++  check(game.gear() == 0, "already engaged reverse remains engaged at speed");
++
++  Game unsupported;
++  unsupported.prime();
++  unsupported.put<std::uint8_t>(Game::engine + 0x32u, 4);
++  unsupported.unchanged([&] { unsupported.tick(-1, 3); unsupported.tick(-1, 4); },
++                        "a drivetrain without reverse cannot be forced into it");
++
++  Game five;
++  five.put<std::uint8_t>(Game::engine + 0x236u, 5);
++  five.put<std::uint8_t>(Game::automobile + 0x624u, 5);
++  five.prime(5);
++  five.unchanged([&] { five.tick(6, 3); five.tick(6, 4); }, "sixth is not invented in a five-speed car");
++  five.put<float>(Game::automobile + 0x640u, std::numeric_limits<float>::quiet_NaN());
++  five.unchanged([&] { five.tick(4, 5); five.tick(4, 6); }, "nonfinite speed fails closed");
++  five.put<float>(Game::automobile + 0x640u, 0.0f);
++  five.put<std::uint8_t>(Game::automobile + 0x546u, 2);
++  five.unchanged([&] { five.tick(4, 7); five.tick(4, 8); }, "automatic transmission is not modified");
++}
++
++void ordinary_manual_transmissions() {
++  for (const std::uint8_t type : {std::uint8_t{0}, std::uint8_t{1}}) {
++    Game game;
++    game.put<std::uint8_t>(Game::automobile + 0x546u, type);
++    game.prime();
++    game.tick(4, 3);
++    game.tick(4, 4);
++    check(game.gear() == 4, "ordinary MT uses direct sixth-to-fourth selection");
++    check(gt4::hshifter::writer_target(game.ram.data(), game.ram.size(), Game::automobile, 5) == 4,
++          "ordinary MT selector cannot restore an intermediate fifth gear");
++  }
++}
++
++void original_race_control_guards() {
++  struct Inhibit {
++    std::uint32_t address;
++    std::uint32_t value;
++    unsigned bytes;
++  };
++  const std::array<Inhibit, 13> inhibits{{
++    {Game::automobile + 0x5BEu, 1, 2},
++    {Game::automobile + 0x5BEu, 0x100, 2},  // The high byte is significant.
++    {Game::automobile + 0x5C0u, 1, 1},
++    {Game::base + 0xD80u, 1, 4},
++    {Game::automobile + 0x56Au, 1, 1},  // Original selector override.
++    {Game::automobile + 0x56Bu, 1, 1},  // Press-the-accelerator screen, before start hold.
++    {Game::automobile + 0x56Bu, 2, 1},
++    {Game::automobile + 0x56Bu, 3, 1},
++    {Game::automobile + 0x56Bu, 4, 1},
++    {Game::automobile + 0x56Bu, 5, 1},  // Goal-line transition, before raceEnd.
++    {Game::automobile + 0x56Bu, 6, 1},
++    {Game::automobile + 0x56Bu, 7, 1},
++    {Game::automobile + 0x56Bu, 8, 1}
++  }};
++  constexpr std::uint64_t original = 0x123456789ABCDEF0ull;
++  for (const auto &inhibit : inhibits) {
++    for (const int gate : {4, 0, -1}) {
++      Game game;
++      game.prime(gate);
++      auto set_inhibit = [&](std::uint32_t value) {
++        if (inhibit.bytes == 1) game.put<std::uint8_t>(inhibit.address, value);
++        else if (inhibit.bytes == 2) game.put<std::uint16_t>(inhibit.address, value);
++        else game.put<std::uint32_t>(inhibit.address, value);
++      };
++      set_inhibit(inhibit.value);
++      // A flag can change between hooks in the same update. Even a previously
++      // stable gate must not replace the original selector's full argument.
++      game.unchanged([&] {
++        check(gt4::hshifter::writer_target(game.ram.data(), game.ram.size(), Game::automobile,
++                                         original) == original,
++              "a newly asserted original inhibit wins over an already stable H gate");
++      }, "an inhibited writer is read-only");
++      // Seed controls which H normally clears or replaces, including neutral's
++      // clutch state, to detect writes beyond the actual gear byte.
++      game.put<std::uint8_t>(Game::automobile + 0x624u, 6);
++      game.put<std::uint8_t>(Game::automobile + 0x626u, 1);
++      game.put<float>(Game::automobile + 0x618u, 1.0f);
++      game.put<std::uint8_t>(Game::automobile + 0x566u, 1);
++      game.put<std::uint8_t>(Game::automobile + 0x567u, 1);
++      game.put<std::uint8_t>(Game::automobile + 0x62Au, 7);
++      game.unchanged([&] {
++        for (std::uint64_t frame = 3; frame <= 5; ++frame) {
++          game.tick(gate, frame);
++          check(gt4::hshifter::writer_target(game.ram.data(), game.ram.size(), Game::automobile,
++                                           original) == original,
++                "start/finish preserves original shifts for forward, neutral and reverse gates");
++        }
++      }, "the entire guest RAM remains unchanged during original start/finish control");
++      set_inhibit(0);
++      game.unchanged([&] {
++        game.tick(4, 6);
++        check(gt4::hshifter::writer_target(game.ram.data(), game.ram.size(), Game::automobile,
++                                         original) == original,
++              "one sample after release cannot reuse a gate held before the start/finish block");
++      }, "the first fresh sample after release is read-only");
++      game.tick(4, 7);
++      check(game.gear() == 4, "H shifting resumes after two live samples when the game releases control");
++      check(gt4::hshifter::writer_target(game.ram.data(), game.ram.size(), Game::automobile, 5) == 4,
++            "resumed H shifting still bypasses intermediate gears");
++    }
++  }
++}
++
++void recorded_direct_gears() {
++  struct Controls { std::uint8_t gear, clutch; float engagement; std::uint64_t writer; };
++  const std::array<int, 14> gates{5, 5, 3, 3, 0, 0, 3, 3, -1, -1, 0, 0, 5, 5};
++  std::vector<Game::Packet> recording;
++  std::vector<Controls> expected;
++  Game live;
++  live.put<std::uint8_t>(Game::automobile + 0x624u, 5);
++  for (std::size_t i = 0; i < gates.size(); ++i) {
++    recording.push_back(live.record_packet(gates[i], i + 1));
++    expected.push_back({live.gear(), live.clutch(), live.engagement(),
++      gt4::hshifter::writer_target(live.ram.data(), live.ram.size(), Game::automobile,
++                                  0x123456789ABCDEF0ull)});
++    check(live.control_packet()[3] == 6, "the live packet regains its native extension length");
++  }
++  check(recording[0][3] == 6 && recording[1][3] == 12 && recording[2][3] == 6,
++        "RLE sees native-to-metadata and metadata-to-NO_OVERRIDE transitions");
++  check(expected[3].gear == 3 && expected[3].clutch == 3, "recording includes direct fifth-to-third");
++  check(expected[5].gear == 3 && expected[5].clutch == 0, "recording includes explicit neutral");
++  check(expected[9].gear == 0 && expected[9].clutch == 2, "recording includes reverse at rest");
++
++  Game playback;
++  playback.put<std::uint8_t>(Game::automobile + 0x624u, 5);
++  playback.run_mode(2);
++  gt4::hshifter::configure(false);
++  for (std::size_t i = 0; i < gates.size(); ++i) {
++    playback.replay(recording[i], i + 1, true, i % 2 ? -1 : 6);
++    check(playback.gear() == expected[i].gear && playback.clutch() == expected[i].clutch &&
++          playback.engagement() == expected[i].engagement,
++          "recorded gear/clutch trajectory matches live with config OFF and no focused wheel");
++    check(gt4::hshifter::writer_target(playback.ram.data(), playback.ram.size(), Game::automobile,
++                                     0x123456789ABCDEF0ull) == expected[i].writer,
++          "the recorded packet drives the same full-width writer result");
++  }
++}
++
++void packet_lifetime_and_prefix() {
++  for (const std::uint8_t native_count : {std::uint8_t{4}, std::uint8_t{6}}) {
++    Game game;
++    Game::Packet original{};
++    for (std::size_t i = 0; i < original.size(); ++i) original[i] = static_cast<std::uint8_t>(i * 7 + 3);
++    original[3] = native_count;
++    game.control_packet(original);
++    // The native recorder retains the raw unused tail between packets.
++    std::memcpy(game.ram.data() + Game::input + 0xF4u, original.data(), original.size());
++    game.prime(5);
++    auto consumed = game.control_packet();
++    check(consumed[3] == native_count, "live consumption restores the native extension length");
++    for (unsigned i = 0; i < original.size(); ++i) {
++      if (i >= 16 + native_count && i < 16 + native_count + 6) continue;
++      check(consumed[i] == original[i], "all bytes outside the appended metadata remain native");
++    }
++    const auto saved = game.record_packet(5, 3);
++    check(saved[3] == native_count + 6, "metadata fits after either supported native prefix");
++    for (unsigned i = 0; i < native_count; ++i)
++      check(saved[16 + i] == original[16 + i], "native conductor and B-Spec bytes are preserved");
++
++    // A new host sample after recording cannot replace that packet's intent.
++    gt4::hshifter::sample(true, -1, 3, false);
++    check(gt4::hshifter::writer_target(game.ram.data(), game.ram.size(), Game::automobile, 1) == 5,
++          "live writer uses the consumed packet rather than newer wheel/focus state");
++    gt4::hshifter::consume_control_packet(game.ram.data(), game.ram.size(), 0x00622B60u);
++    check(gt4::hshifter::writer_target(game.ram.data(), game.ram.size(), Game::automobile, 1) == 5,
++          "an unrelated input packet cannot erase the player's directive");
++    // Consume a second owner packet in the same VBlank: absence explicitly ends
++    // the override even though no host frame advanced.
++    game.control_packet(original);
++    gt4::hshifter::consume_control_packet(game.ram.data(), game.ram.size(), Game::input);
++    game.unchanged([&] {
++      gt4::hshifter::before_drivetrain(game.ram.data(), game.ram.size(), Game::automobile);
++      check(gt4::hshifter::writer_target(game.ram.data(), game.ram.size(), Game::automobile,
++                                       0x123456789ABCDEF0ull) == 0x123456789ABCDEF0ull,
++            "same-frame NO_OVERRIDE invalidates both drivetrain and writer latches");
++    }, "same-frame NO_OVERRIDE performs no guest write");
++  }
++}
++
++Game::Packet marked_packet(int gate, std::uint8_t native_count = 6) {
++  Game::Packet packet{};
++  packet[3] = native_count + 6;
++  const std::array<std::uint8_t, 6> metadata{'G', 'T', '4', 'H', 1,
++                                          static_cast<std::uint8_t>(gate + 1)};
++  std::copy(metadata.begin(), metadata.end(), packet.begin() + 16 + native_count);
++  return packet;
++}
++
++void replay_identity_and_malformed_packets() {
++  constexpr std::uint64_t original_writer = 0x123456789ABCDEF0ull;
++  for (const std::uint32_t mode : {2u, 3u, 4u}) {
++    Game game;
++    game.run_mode(mode);
++    gt4::hshifter::configure(false);
++    gt4::hshifter::sample(false, 0, 1, false);
++    gt4::hshifter::note_race_update(game.ram.data(), game.ram.size(), Game::base);
++    for (unsigned malformed = 0; malformed < 8; ++malformed) {
++      auto packet = marked_packet(3);
++      switch (malformed) {
++        case 0: packet[3] = 6; break;  // Old native replay, even with similar unused tail.
++        case 1: packet[3] = 255; break;
++        case 2: packet[3] = 11; break;
++        case 3: packet[22] = 'X'; break;
++        case 4: packet[26] = 2; break;
++        case 5: packet[27] = 8; break;
++        case 6: packet[3] = 0; break;
++        case 7: packet[3] = 16; break;
++      }
++      game.control_packet(packet);
++      game.unchanged([&] {
++        gt4::hshifter::record_control_packet(game.ram.data(), game.ram.size(), Game::input);
++        gt4::hshifter::consume_control_packet(game.ram.data(), game.ram.size(), Game::input);
++        gt4::hshifter::before_drivetrain(game.ram.data(), game.ram.size(), Game::automobile);
++        check(gt4::hshifter::writer_target(game.ram.data(), game.ram.size(), Game::automobile,
++                                         original_writer) == original_writer,
++              "stock or malformed replay never replaces the original writer");
++      }, "stock and malformed replay packets preserve the entire guest RAM");
++    }
++    for (const auto pointer : {0u, 0xFFFFFFFFu, 0x01FFFFFCu}) {
++      game.unchanged([&] {
++        gt4::hshifter::record_control_packet(game.ram.data(), game.ram.size(), pointer);
++        gt4::hshifter::consume_control_packet(game.ram.data(), game.ram.size(), pointer);
++      }, "invalid packet owners cannot cause an out-of-bounds access or write");
++    }
++  }
++}
++
++void replay_transition_and_original_guards() {
++  Game game;
++  game.run_mode(2);
++  gt4::hshifter::configure(false);
++  game.replay(marked_packet(3), 1);
++  check(game.gear() == 3, "saved direct gears work while live H setting is disabled");
++  game.put<std::uint8_t>(Game::automobile + 0x56Bu, 5);
++  game.control_packet(marked_packet(4));
++  gt4::hshifter::consume_control_packet(game.ram.data(), game.ram.size(), Game::input);
++  game.unchanged([&] {
++    gt4::hshifter::before_drivetrain(game.ram.data(), game.ram.size(), Game::automobile);
++    check(gt4::hshifter::writer_target(game.ram.data(), game.ram.size(), Game::automobile, 2) == 2,
++          "original post-goal driver still wins during recorded playback");
++  }, "recorded playback cannot bypass the original driver override");
++  game.put<std::uint8_t>(Game::automobile + 0x56Bu, 0);
++  gt4::hshifter::configure(true);
++  game.replay(marked_packet(3), 2, true, 6);
++  game.run_mode(0);
++  gt4::hshifter::note_race_update(game.ram.data(), game.ram.size(), Game::base);
++  game.control_packet(Game::Packet{});
++  game.put<std::uint8_t>(Game::packet + 3u, 6);
++  game.unchanged([&] { game.tick(5, 3); }, "returning from playback needs a fresh first wheel sample");
++  game.tick(5, 4);
++  check(game.gear() == 5, "two fresh live samples resume direct gears after playback");
++}
++
++void packet_context_reuse_and_live_authority() {
++  Game game;
++  game.prime(5);
++  game.run_mode(2);
++  game.put<std::uint32_t>(Game::record + 0x18u, Game::other_car);
++  game.put<std::uint32_t>(Game::other_car + 0x0Cu, Game::input);
++  game.put<std::uint32_t>(Game::other_car + 0x10u, Game::engine);
++  game.put<std::uint8_t>(Game::other_car + 0x546u, 1);
++  game.put<std::uint8_t>(Game::other_car + 0x624u, 5);
++  gt4::hshifter::sample(false, 0, 3, false);
++  gt4::hshifter::note_race_update(game.ram.data(), game.ram.size(), Game::base);
++  game.control_packet(marked_packet(3));
++  gt4::hshifter::consume_control_packet(game.ram.data(), game.ram.size(), Game::input);
++  gt4::hshifter::before_drivetrain(game.ram.data(), game.ram.size(), Game::other_car);
++  check(game.get<std::uint8_t>(Game::other_car + 0x624u) == 3,
++        "a replay's first directive survives allocation of a new player Automobile");
++
++  Game injected;
++  gt4::hshifter::sample(false, 0, 1, true);
++  gt4::hshifter::note_race_update(injected.ram.data(), injected.ram.size(), Game::base);
++  injected.control_packet(marked_packet(3));
++  injected.unchanged([&] {
++    gt4::hshifter::consume_control_packet(injected.ram.data(), injected.ram.size(), Game::input);
++    gt4::hshifter::before_drivetrain(injected.ram.data(), injected.ram.size(), Game::automobile);
++    check(gt4::hshifter::writer_target(injected.ram.data(), injected.ram.size(), Game::automobile,
++                                     0x123456789ABCDEF0ull) == 0x123456789ABCDEF0ull,
++          "a tagged live packet cannot bypass the stable host annotation step");
++  }, "unprepared live metadata grants no control or packet writes");
++
++  Game retry;
++  retry.record_packet(5, 10);
++  retry.record_packet(5, 11);
++  retry.put<std::uint32_t>(Game::input + 0x11Cu, 0);
++  check(retry.record_packet(5, 12)[3] == 6,
++        "reusing race pointers with a reset recorder cannot record the old stable host gate");
++  check(retry.record_packet(5, 13)[3] == 6, "retry requires a fresh first host sample");
++  check(retry.record_packet(5, 14)[3] == 12, "retry resumes after two fresh host samples");
++}
++#endif
++
++}  // namespace
++
++int main() {
++#ifdef GT4_TARGET_SPEC2
++  Game game;
++  check(!gt4::hshifter::enabled(), "Spec II cannot enable the v2.00 mod");
++  game.unchanged([&] { game.tick(4, 1); game.tick(4, 2); }, "Spec II RAM stays identical");
++  game.run_mode(2);
++  Game::Packet fake{};
++  fake[3] = 12;
++  const std::array<std::uint8_t, 6> metadata{'G', 'T', '4', 'H', 1, 4};
++  std::copy(metadata.begin(), metadata.end(), fake.begin() + 22);
++  game.control_packet(fake);
++  game.unchanged([&] {
++    game.tick(4, 3);
++    check(gt4::hshifter::writer_target(game.ram.data(), game.ram.size(), Game::automobile,
++                                     0x123456789ABCDEF0ull) == 0x123456789ABCDEF0ull,
++          "Spec II ignores even apparently valid replay metadata");
++  }, "Spec II metadata decoder stays fully inactive");
++#else
++  direct_gears_and_writer();
++  disabled_identity();
++  debounce_disconnect_and_focus();
++  physical_input_ownership();
++  live_state_guards();
++  malformed_pointers_and_revalidation();
++  neutral_reverse_and_limits();
++  ordinary_manual_transmissions();
++  original_race_control_guards();
++  recorded_direct_gears();
++  packet_lifetime_and_prefix();
++  replay_identity_and_malformed_packets();
++  replay_transition_and_original_guards();
++  packet_context_reuse_and_live_authority();
++#endif
++  std::printf("hshifter fixture: %u checks passed\n", checks);
++}
+diff --git a/native/linux/sdl_window.cpp b/native/linux/sdl_window.cpp
+index 2f32b7c8..670b00d6 100644
+--- a/native/linux/sdl_window.cpp
++++ b/native/linux/sdl_window.cpp
+@@ -38,6 +38,7 @@
+ #include "ps2/system.hpp"
+ #include "sdl_gamepad.hpp"
+ #include "wheel.hpp"
++#include "hshifter.hpp"
+ #include "window_mode.hpp"
+ #ifdef GT4_GS_STREAM_CLIENT
+ #include "gs_stream/gs_stream_client.hpp"
+@@ -427,6 +428,10 @@ void on_vblank() {
+     apply_pad(pad);
+     g_recorder.vblank(g_vblank, pad);
+   }
++  // The AOT drivetrain hooks consume one stable host gate, never button pulses.
++  const auto gate = g_wheel ? g_wheel->shifter_reading() : gt4::wheel::ShifterReading{};
++  gt4::hshifter::sample(!g_player && ps2::g_options.presses.empty() && gate.valid(),
++                        gate.gear, g_vblank, SDL_GetKeyboardFocus() == g_window);
+   update_rumble();
+   if (g_audio) {
+     // Paced mode: rate control and moving ring data to the device, without waiting.
+@@ -511,6 +516,15 @@ bool open_window(bool fullscreen) {
+   // A wheel file the parser refuses never stops the game: the error is logged and the game runs without the wheel.
+   const gt4::wheel::WheelFileResult wheel_file = gt4::wheel::load_wheel_from_environment();
+   g_wheel_config = wheel_file.config;
++#ifdef GT4_HSHIFTER_HOOKS
++  gt4::hshifter::configure(g_wheel_config.enabled && g_wheel_config.shifter.enabled);
++#else
++  // A baseline executable understands the config but cannot apply direct gears.
++  if (g_wheel_config.shifter.enabled)
++    std::fprintf(stderr, "[hshifter] this executable lacks the direct-gear hooks; using sequential shifting\n");
++  g_wheel_config.shifter.enabled = false;
++  gt4::hshifter::configure(false);
++#endif
+   if (!wheel_file.error.empty())
+     std::fprintf(stderr, "[wheel] wheel.toml refused, the game runs without the wheel: %s\n", wheel_file.error.c_str());
+   else
+diff --git a/native/wheel.cpp b/native/wheel.cpp
+index e2d5324b..50104cc4 100644
+--- a/native/wheel.cpp
++++ b/native/wheel.cpp
+@@ -533,7 +533,7 @@ WheelConfig parse_wheel_config(std::string_view text, const std::string &source_
+         current_section = std::string(trim(line.substr(1, line.size() - 2)));
+         if (current_section != "wheel" && current_section != "steering" && current_section != "throttle" &&
+             current_section != "brake" && current_section != "handbrake" && current_section != "clutch" &&
+-            current_section != "ffb" && current_section != "buttons") {
++            current_section != "ffb" && current_section != "buttons" && current_section != "shifter") {
+           fail(source_name, line_no, "unknown section '[" + current_section + "]'");
+         }
+       } else {
+@@ -636,6 +636,17 @@ WheelConfig parse_wheel_config(std::string_view text, const std::string &source_
+           } else {
+             fail(source_name, line_no, "unknown [ffb] key '" + std::string(key) + "'");
+           }
++        } else if (current_section == "shifter") {
++          if (key == "enabled") {
++            config.shifter.enabled = parse_bool_token(value, source_name, line_no);
++          } else {
++            const auto slot = std::find_if(shifter_slots.begin(), shifter_slots.end(),
++                                           [key](const char *name) { return key == name; });
++            if (slot == shifter_slots.end()) fail(source_name, line_no, "unknown shifter position '" + std::string(key) + "'");
++            const auto ref = parse_source_ref(unquote(value, source_name, line_no), source_name, line_no);
++            if (ref.kind == SourceKind::axis) fail(source_name, line_no, "shifter position requires a digital source");
++            config.shifter.bindings[static_cast<std::size_t>(slot - shifter_slots.begin())] = ref;
++          }
+         } else if (current_section == "buttons") {
+           const auto slot = find_button_slot(key);
+           if (!slot)
+@@ -664,6 +675,18 @@ WheelConfig parse_wheel_config(std::string_view text, const std::string &source_
+ 
+   if (!seen_version)
+     fail(source_name, 1, "missing required version = 1");
++  for (std::size_t i = 0; i < shifter_slots.size(); ++i) {
++    const auto &source = config.shifter.bindings[i];
++    if (source.empty()) {
++      if (config.shifter.enabled) fail(source_name, 1, "map all six gears and reverse before enabling the H-shifter");
++      continue;
++    }
++    for (std::size_t j = 0; j < i; ++j)
++      if (source == config.shifter.bindings[j]) fail(source_name, 1, "a shifter source belongs to more than one position");
++    for (const auto &button : config.buttons)
++      if (std::find(button.begin(), button.end(), source) != button.end())
++        fail(source_name, 1, "a shifter source also presses a wheel button");
++  }
+   return config;
+ }
+ 
+@@ -705,6 +728,12 @@ std::string serialize_wheel_config(const WheelConfig &config) {
+   out << "invert = " << (config.ffb.invert ? "true" : "false") << "\n";
+   out << "centering_spring = \"" << (config.ffb.centering_spring ? "game" : "off") << "\"\n\n";
+ 
++  out << "[shifter]\n";
++  out << "enabled = " << (config.shifter.enabled ? "true" : "false") << "\n";
++  for (std::size_t i = 0; i < shifter_slots.size(); ++i)
++    out << shifter_slots[i] << " = \"" << format_source_ref(config.shifter.bindings[i]) << "\"\n";
++  out << "\n";
++
+   out << "[buttons]\n";
+   for (std::size_t i = 0; i < button_slots.size(); ++i) {
+     out << button_slots[i].name << " = [";
+@@ -912,6 +941,27 @@ int select_primary_device(const WheelConfig &config, const std::vector<DeviceRea
+   return selected;
+ }
+ 
++ShifterReading evaluate_shifter_input(const WheelConfig &config, const std::vector<DeviceReading> &devices, int primary) {
++  if (!config.enabled || !config.shifter.enabled || primary < 0 || static_cast<std::size_t>(primary) >= devices.size()) return {};
++  int selected = 0;
++  unsigned count = 0;
++  for (std::size_t i = 0; i < shifter_slots.size(); ++i) {
++    const auto &source = config.shifter.bindings[i];
++    const auto *device = resolve_device(source, devices, primary);
++    if (!device || source.empty() || source.kind == SourceKind::axis) return {};
++    const bool present = source.kind == SourceKind::button ? source.index < device->buttons.size()
++                       : source.kind == SourceKind::hat ? source.index < device->hats.size()
++                       : source.index < device->axes.size();
++    if (!present) return {};
++    if (evaluate_digital_source(source, devices, primary)) {
++      ++count;
++      selected = i == 6 ? -1 : static_cast<int>(i + 1);
++    }
++  }
++  if (count > 1) return {ShifterStatus::ambiguous, 0};
++  return count ? ShifterReading{ShifterStatus::gear, selected} : ShifterReading{ShifterStatus::neutral, 0};
++}
++
+ gt4::usb::DfpInput map_dfp_input(const WheelConfig &config, const std::vector<DeviceReading> &devices, int primary,
+                                  int game_range_degrees) {
+   gt4::usb::DfpInput input; // neutral: centred, nothing pressed
+@@ -972,6 +1022,9 @@ gt4::usb::DfpInput map_dfp_input(const WheelConfig &config, const std::vector<De
+     input.hat = 4;
+   else if (hat_left)
+     input.hat = 6;
++  if (evaluate_shifter_input(config, devices, primary).valid())
++    input.buttons &= static_cast<std::uint16_t>(~((1u << 4) | (1u << 5))); // H selection owns gear changes
++
+   return input;
+ }
+ 
+@@ -1220,6 +1273,8 @@ bool WheelInput::references_device(const std::string &guid) const {
+   if (match(config_.steering.source) || match(config_.throttle.source) || match(config_.brake.source) ||
+       match(config_.handbrake.source) || match(config_.clutch.source))
+     return true;
++  for (const auto &source : config_.shifter.bindings)
++    if (match(source)) return true;
+   for (const auto &slot : config_.buttons)
+     for (const auto &source : slot)
+       if (match(source))
+@@ -1297,6 +1352,7 @@ std::uint32_t WheelInput::primary_instance_id() const {
+ }
+ 
+ void WheelInput::prepare(bool focused) {
++  shifter_reading_ = {};
+   owned_device_ids_.clear();
+   if (!config_.enabled || !sdl_initialized_)
+     return;
+@@ -1325,6 +1381,7 @@ void WheelInput::prepare(bool focused) {
+     readings.push_back(std::move(reading));
+   }
+   const int selected = select_primary_device(config_, readings);
++  shifter_reading_ = focused ? evaluate_shifter_input(config_, readings, selected) : ShifterReading{};
+   const std::uint32_t selected_id = selected < 0 ? 0 : readings[static_cast<std::size_t>(selected)].instance_id;
+   SDL_Joystick *resolved = nullptr;
+   for (const auto &device : devices_)
+@@ -1346,6 +1403,7 @@ void WheelInput::prepare(bool focused) {
+ }
+ 
+ void WheelInput::stop() {
++  shifter_reading_ = {};
+   if (config_.enabled)
+     gt4::usb::DfpBridge::shared().set_input({});
+   haptics_.set_active(false);
+diff --git a/native/wheel.hpp b/native/wheel.hpp
+index 8d7f8a48..54ecdc5f 100644
+--- a/native/wheel.hpp
++++ b/native/wheel.hpp
+@@ -112,6 +112,20 @@ inline constexpr std::array<ButtonSlotInfo, button_slot_count> button_slots{{
+     {"start", "Start", 9},
+ }};
+ 
++inline constexpr std::array<const char *, 7> shifter_slots{{"gear_1", "gear_2", "gear_3", "gear_4", "gear_5", "gear_6", "reverse"}};
++
++struct ShifterConfig {
++  bool enabled = false;
++  std::array<SourceRef, shifter_slots.size()> bindings{};
++};
++
++enum class ShifterStatus { unavailable, neutral, gear, ambiguous };
++struct ShifterReading {
++  ShifterStatus status = ShifterStatus::unavailable;
++  int gear = 0; // host contract: 1..6 forward, -1 reverse, 0 neutral; not guest gear numbering
++  bool valid() const { return status == ShifterStatus::neutral || status == ShifterStatus::gear; }
++};
++
+ struct WheelConfig {
+   int version = 1;
+   bool enabled = false;
+@@ -124,6 +138,7 @@ struct WheelConfig {
+   PedalConfig handbrake{}; // presses the DFP's Circle past half travel
+   PedalConfig clutch{};    // the DFP has no clutch: parsed for the launcher's live view, never sent to the game
+   FfbConfig ffb{};
++  ShifterConfig shifter{};
+   std::array<std::vector<SourceRef>, button_slot_count> buttons{};
+ };
+ 
+@@ -189,6 +204,9 @@ int select_primary_device(const WheelConfig &config, const std::vector<DeviceRea
+ gt4::usb::DfpInput map_dfp_input(const WheelConfig &config, const std::vector<DeviceReading> &devices, int primary,
+                                  int game_range_degrees);
+ 
++// Invalid or incomplete input never becomes neutral. No debounce here: the game mod owns its tick policy.
++ShifterReading evaluate_shifter_input(const WheelConfig &config, const std::vector<DeviceReading> &devices, int primary);
++
+ // Runtime: SDL3 joysticks, the virtual DFP's input at every VBlank, and the game's forces on the wheel.
+ class WheelInput {
+ public:
+@@ -208,6 +226,7 @@ public:
+   const std::vector<std::uint32_t> &owned_device_ids() const { return owned_device_ids_; }
+   std::uint32_t primary_instance_id() const;
+ 
++  const ShifterReading &shifter_reading() const { return shifter_reading_; }
+   bool enabled() const { return config_.enabled; }
+   bool has_active_wheel() const { return primary_joystick_ != nullptr; }
+   const WheelConfig &config() const { return config_; }
+@@ -234,6 +253,7 @@ private:
+   bool references_device(const std::string &guid) const;
+ 
+   WheelConfig config_;
++  ShifterReading shifter_reading_{};
+   std::vector<std::uint32_t> owned_device_ids_;
+   bool sdl_initialized_ = false;
+   bool haptic_initialized_ = false;
+diff --git a/native/wheel_fixture.cpp b/native/wheel_fixture.cpp
+index be1dd32c..feea53fd 100644
+--- a/native/wheel_fixture.cpp
++++ b/native/wheel_fixture.cpp
+@@ -114,6 +114,57 @@ void test_mode_and_legacy_keys() {
+   require(serialize_wheel_config(config).find("mode = \"dfp\"") != std::string::npos, "the serializer writes mode dfp");
+ }
+ 
++void test_hshifter_input() {
++  WheelConfig config = default_wheel_config();
++  config.enabled = true;
++  config.shifter.enabled = true;
++  for (std::size_t i = 0; i < shifter_slots.size(); ++i)
++    config.shifter.bindings[i] = parse_source_ref("btn:" + std::to_string(12 + i), "shifter", 1);
++  auto roundtrip = parse_wheel_config(serialize_wheel_config(config), "shifter-roundtrip");
++  require(roundtrip.shifter.enabled && roundtrip.shifter.bindings == config.shifter.bindings, "H mapping round trip");
++  DeviceReading wheel;
++  wheel.name = "Logitech G29";
++  wheel.is_wheel = true;
++  wheel.guid = "030000006d0400004fc2000000000000";
++  wheel.axes.resize(4);
++  wheel.buttons.resize(25);
++  wheel.hats.resize(1);
++  std::vector<DeviceReading> devices{wheel};
++  require(evaluate_shifter_input(config, devices, 0).status == ShifterStatus::neutral, "all released is valid neutral");
++  devices[0].buttons[17] = true;
++  require(evaluate_shifter_input(config, devices, 0).gear == 6, "sixth is an absolute position");
++  devices[0].buttons[17] = false;
++  devices[0].buttons[15] = true;
++  require(evaluate_shifter_input(config, devices, 0).gear == 4, "sixth to fourth has no fifth input");
++  devices[0].buttons[18] = true;
++  require(evaluate_shifter_input(config, devices, 0).status == ShifterStatus::ambiguous, "two active gates are invalid");
++  devices[0].buttons[15] = false;
++  require(evaluate_shifter_input(config, devices, 0).gear == -1, "reverse uses the host reverse value");
++  require(!evaluate_shifter_input(config, {}, -1).valid(), "disconnect is not neutral");
++  auto incomplete = config;
++  incomplete.shifter.bindings[2] = {};
++  require(!evaluate_shifter_input(incomplete, devices, 0).valid(), "incomplete mappings never produce neutral");
++  require_rejects(serialize_wheel_config(incomplete), "an enabled incomplete map is refused");
++  auto duplicate = config;
++  duplicate.shifter.bindings[1] = duplicate.shifter.bindings[0];
++  require_rejects(serialize_wheel_config(duplicate), "a source cannot name two gates");
++  devices[0].buttons.assign(25, false);
++  devices[0].buttons[4] = true;
++  require((map_dfp_input(config, devices, 0, 900).buttons & (1u << 4)) == 0, "valid H input suppresses the sequential paddle");
++  config.shifter.enabled = false;
++  require((map_dfp_input(config, devices, 0, 900).buttons & (1u << 4)) != 0, "disabled H keeps the original paddle");
++  config.shifter.enabled = true;
++  config.shifter.bindings[6] = parse_source_ref("dev:0300000000000000000000000000beef:btn:0", "shifter", 1);
++  require(!evaluate_shifter_input(config, devices, 0).valid(), "a missing auxiliary device is not neutral");
++  DeviceReading auxiliary;
++  auxiliary.guid = "0300000000000000000000000000beef";
++  auxiliary.buttons.resize(1);
++  devices.push_back(auxiliary);
++  require(evaluate_shifter_input(config, devices, 0).status == ShifterStatus::neutral, "auxiliary reconnect restores a valid neutral");
++  devices[1].buttons[0] = true;
++  require(evaluate_shifter_input(config, devices, 0).gear == -1, "an auxiliary source selects reverse");
++}
++
+ void test_refused_file_runs_without_wheel() {
+   const std::filesystem::path folder = std::filesystem::temp_directory_path() / "gt4-wheel-fixture";
+   std::filesystem::create_directories(folder);
+@@ -684,6 +735,7 @@ void test_disabled_wheel_touches_nothing() {
+ int main() {
+   try {
+     test_mode_and_legacy_keys();
++    test_hshifter_input();
+     test_refused_file_runs_without_wheel();
+     test_pedal_modes();
+     test_identity();
+diff --git a/scripts/hshifter_units.py b/scripts/hshifter_units.py
+new file mode 100644
+index 00000000..05b7cad7
+--- /dev/null
++++ b/scripts/hshifter_units.py
+@@ -0,0 +1,121 @@
++"""Derive opt-in direct-gear hooks from the verified USA v2.00 release units.
++
++No guest code is distributed by this script. Removing the host insertions must
++recover the complete, pinned input inventory byte for byte. Derived code stays
++in a separate private directory; the original release units remain unchanged.
++"""
++import argparse
++import hashlib
++import json
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[1]
++MANIFEST = ROOT / "docs/inputs/slice408-pcsx2.json"
++HEADER = b'#include "hshifter.hpp"\n'
++SITES = {
++    "unit_0094.cpp": {
++        b"L_003535CC:\n": b"    ::gt4::hshifter::before_drivetrain(g_ram, kRamSize, c.r[16].w[0]);\n",
++    },
++    "unit_009A.cpp": {
++        b"L_0036BEB8:\n": b"    c.r[5].d[0] = ::gt4::hshifter::writer_target(g_ram, kRamSize, c.r[4].w[0], c.r[5].d[0]);\n",
++    },
++    "unit_00A2.cpp": {
++        b"L_00389638:\n": b"    ::gt4::hshifter::note_race_update(g_ram, kRamSize, c.r[4].w[0]);\n",
++    },
++    "unit_00C9.cpp": {
++        b"L_00426DE0:\n": b"    ::gt4::hshifter::record_control_packet(g_ram, kRamSize, c.r[16].w[0]);\n",
++        b"L_00426DFC:\n": b"    ::gt4::hshifter::consume_control_packet(g_ram, kRamSize, c.r[16].w[0]);\n",
++    },
++}
++
++
++def inventory(folder):
++    entries = []
++    for path in sorted(Path(folder).iterdir()):
++        if path.is_symlink() or not path.is_file():
++            raise ValueError("Unexpected or linked unit entry: " + str(path))
++        data = path.read_bytes()
++        entries.append({"path": path.name, "size_bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()})
++    return entries
++
++
++def inventory_digest(entries):
++    return hashlib.sha256(json.dumps(entries, sort_keys=True).encode()).hexdigest()
++
++
++def qualify(source, manifest=MANIFEST):
++    entries = inventory(source)
++    expected = json.loads(Path(manifest).read_text())["camera360_units"]["output_inventory_sha256"]
++    if inventory_digest(entries) != expected:
++        raise ValueError("Direct-gear input differs from the pinned v2.00 release units")
++    if not set(SITES).issubset(entry["path"] for entry in entries):
++        raise ValueError("Direct-gear input lacks a required translated unit")
++    return entries
++
++
++def transform(name, original):
++    sites = SITES.get(name)
++    if not sites:
++        return original
++    if b"gt4::hshifter::" in original or HEADER in original:
++        raise ValueError("Input already contains direct-gear hooks: " + name)
++    anchor = b'#include "units.hpp"\n'
++    if original.count(anchor) != 1:
++        raise ValueError("Unexpected translated header: " + name)
++    derived = original.replace(anchor, anchor + HEADER, 1)
++    for label, call in sites.items():
++        if derived.count(label) != 1:
++            raise ValueError("Missing or repeated direct-gear hook site: " + name)
++        derived = derived.replace(label, label + call, 1)
++    restored = derived.replace(HEADER, b"", 1)
++    for label, call in sites.items():
++        restored = restored.replace(label + call, label, 1)
++    if restored != original:
++        raise ValueError("Removing direct-gear hooks did not restore the original unit")
++    return derived
++
++
++def verify(source, output, manifest=MANIFEST):
++    expected = qualify(source, manifest)
++    observed = inventory(output)
++    if [entry["path"] for entry in observed] != [entry["path"] for entry in expected]:
++        raise ValueError("Derived unit file set differs from the original release")
++    for item in expected:
++        name = item["path"]
++        if (Path(output) / name).read_bytes() != transform(name, (Path(source) / name).read_bytes()):
++            raise ValueError("Derived unit differs from the verified host insertions: " + name)
++    return {"source_inventory_sha256": inventory_digest(expected),
++            "output_inventory_sha256": inventory_digest(observed), "hook_units": sorted(SITES)}
++
++
++def prepare(source, output, manifest=MANIFEST):
++    source, output = Path(source), Path(output)
++    expected = qualify(source, manifest)
++    if output.exists() or output.is_symlink():
++        raise ValueError("Preserve existing generated units; choose a fresh output directory")
++    receipt_path = output.with_name(output.name + ".hshifter.json")
++    if receipt_path.exists() or receipt_path.is_symlink():
++        raise ValueError("Preserve the previous direct-gear receipt")
++    output.mkdir(parents=True)
++    for entry in expected:
++        name = entry["path"]
++        (output / name).write_bytes(transform(name, (source / name).read_bytes()))
++    receipt = verify(source, output, manifest)
++    receipt["schema_version"] = 1
++    receipt["profile"] = "tunning-direct-gears-v1-v200"
++    receipt_path.write_text(json.dumps(receipt, indent=2) + "\n")
++    return receipt
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("operation", choices=["prepare", "verify"])
++    parser.add_argument("source", type=Path)
++    parser.add_argument("output", type=Path)
++    args = parser.parse_args()
++    operation = prepare if args.operation == "prepare" else verify
++    print(json.dumps(operation(args.source, args.output), indent=2))
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tests/python/test_hshifter_units.py b/tests/python/test_hshifter_units.py
+new file mode 100644
+index 00000000..44b960ea
+--- /dev/null
++++ b/tests/python/test_hshifter_units.py
+@@ -0,0 +1,81 @@
++"""The direct-gear derivative must preserve every byte outside verified hooks."""
++import importlib.util
++import json
++from pathlib import Path
++import tempfile
++import unittest
++
++ROOT = Path(__file__).resolve().parents[2]
++SPEC = importlib.util.spec_from_file_location("hshifter_units", ROOT / "scripts/hshifter_units.py")
++units = importlib.util.module_from_spec(SPEC)
++SPEC.loader.exec_module(units)
++
++
++class HShifterUnitsTests(unittest.TestCase):
++    def setUp(self):
++        self.temp = tempfile.TemporaryDirectory(prefix="direct gear units ")
++        self.addCleanup(self.temp.cleanup)
++        self.root = Path(self.temp.name)
++        self.source = self.root / "original"
++        self.source.mkdir()
++        for name, sites in units.SITES.items():
++            (self.source / name).write_bytes(b'#include "units.hpp"\nnamespace gen {\n' + b"".join(sites) + b"}\n")
++        (self.source / "units.hpp").write_text("// unchanged unit header\n")
++        self.manifest = self.root / "qualified.json"
++        self.manifest.write_text(json.dumps({"camera360_units": {"output_inventory_sha256":
++            units.inventory_digest(units.inventory(self.source))}}))
++        self.output = self.root / "derived"
++
++    def test_round_trip_preserves_input_and_changes_only_four_hook_units(self):
++        original = {p.name: p.read_bytes() for p in self.source.iterdir()}
++        receipt = units.prepare(self.source, self.output, self.manifest)
++        self.assertEqual(receipt["hook_units"], sorted(units.SITES))
++        self.assertEqual(units.verify(self.source, self.output, self.manifest)["output_inventory_sha256"],
++                         receipt["output_inventory_sha256"])
++        self.assertEqual(original, {p.name: p.read_bytes() for p in self.source.iterdir()})
++        self.assertEqual((self.source / "units.hpp").read_bytes(), (self.output / "units.hpp").read_bytes())
++        for name, sites in units.SITES.items():
++            restored = (self.output / name).read_bytes().replace(units.HEADER, b"", 1)
++            for label, call in sites.items():
++                self.assertEqual(restored.count(label + call), 1)
++                restored = restored.replace(label + call, label, 1)
++            self.assertEqual(restored, original[name])
++
++    def test_replay_hooks_bracket_native_packet_record_and_copy(self):
++        sites = units.SITES["unit_00C9.cpp"]
++        self.assertEqual(set(sites), {b"L_00426DE0:\n", b"L_00426DFC:\n"})
++        self.assertIn(b"record_control_packet", sites[b"L_00426DE0:\n"])
++        self.assertIn(b"consume_control_packet", sites[b"L_00426DFC:\n"])
++
++    def test_tampered_output_is_rejected(self):
++        units.prepare(self.source, self.output, self.manifest)
++        with (self.output / "unit_0094.cpp").open("ab") as stream:
++            stream.write(b"// unqualified extra change\n")
++        with self.assertRaisesRegex(ValueError, "verified host insertions"):
++            units.verify(self.source, self.output, self.manifest)
++
++    def test_changed_input_pin_is_rejected_before_generating(self):
++        (self.source / "units.hpp").write_text("// altered original\n")
++        with self.assertRaisesRegex(ValueError, "pinned v2.00"):
++            units.prepare(self.source, self.output, self.manifest)
++        self.assertFalse(self.output.exists())
++
++    def test_duplicate_or_missing_site_is_not_silently_patched(self):
++        name, sites = next(iter(units.SITES.items()))
++        original = (self.source / name).read_bytes()
++        label = next(iter(sites))
++        for changed in (original.replace(label, b""), original + label):
++            with self.assertRaisesRegex(ValueError, "Missing or repeated"):
++                units.transform(name, changed)
++
++    def test_existing_output_or_receipt_is_preserved(self):
++        receipt = self.output.with_name(self.output.name + ".hshifter.json")
++        receipt.write_text("keep previous receipt")
++        with self.assertRaisesRegex(ValueError, "previous direct-gear receipt"):
++            units.prepare(self.source, self.output, self.manifest)
++        self.assertFalse(self.output.exists())
++        self.assertEqual(receipt.read_text(), "keep previous receipt")
++
++
++if __name__ == "__main__":
++    unittest.main()

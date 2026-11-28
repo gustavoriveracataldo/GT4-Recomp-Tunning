@@ -1,0 +1,290 @@
+diff --git a/docs/release-notes/1.3.0-T0.2.md b/docs/release-notes/1.3.0-T0.2.md
+new file mode 100644
+index 00000000..50ebfc7c
+--- /dev/null
++++ b/docs/release-notes/1.3.0-T0.2.md
+@@ -0,0 +1,35 @@
++# GT4Recomp 1.3.0-T0.2 — Tuning 0.2
++
++Linux Tuning build based on GT4Recomp 1.3.0. Original project by Moesuito; Tuning modifications by Guzz.
++Tested on Bazzite 45 with a Logitech G29 and the owner's compatible GT4 NTSC-U v2.00 disc.
++
++## Launcher
++
++- The home screen and About page identify this build as `1.3.0-T0.2`.
++- The current home release notes describe the Linux Tuning changes in English. Upstream release history remains available.
++- Home credits read “Made by Moesuito · Modified by Guzz”. The donation button is removed.
++- The upstream Spec II introduction is not shown for the Tuning build.
++- Existing language preferences, wheel assignments and saves are preserved.
++
++## Wheel and drivetrain
++
++- Direct H-pattern selection for gears 1–6, neutral and reverse, configured in Wheel.
++- Original race-start and finish control guards remain active.
++- Optional analog manual clutch with progressive friction, both reacting inertias and native tyre load.
++- A validated engine torque curve supplies a nominal clutch-capacity floor, correcting delayed synchronization after shifting.
++- The gear indicator shows its normal opacity when a manual gear is selected and the pedal is released.
++- New manual recordings use replay metadata version 3. Version 1 H recordings and version 2 manual recordings retain their previous policies.
++
++## Scope and validation
++
++The owner confirmed direct shifts, gradual clutch engagement, prompt throttle response, the gear indicator and a new
++race replay on the private Bazzite/G29 candidate. Native fixtures, source-generation checks, recipe tests and the
++original replay codec also passed. These checks do not certify every car, wheel or Linux distribution.
++
++The supported manual-clutch geometry remains engine model 0, wheel configuration 0, four wheels and an FR/FF layout.
++Spec II, AWD clutch behavior and ghost replay fidelity are not validated. Persistent engine stalling/restarting,
++clutch heat and wear are not simulated. Long-session wheel performance is not certified by the short driving tests.
++
++The release contains the generic launcher and source recipe. It does not contain an ISO, generated game code,
++a compiled game executable or personal saves. Upstream compatibility bookkeeping retains the numeric 1.3.0 base;
++the Tuning display and package identity is 1.3.0-T0.2.
+diff --git a/docs/release-notes/launcher/1.3.0-T0.2.md b/docs/release-notes/launcher/1.3.0-T0.2.md
+new file mode 100644
+index 00000000..1aa793e2
+--- /dev/null
++++ b/docs/release-notes/launcher/1.3.0-T0.2.md
+@@ -0,0 +1,21 @@
++# GT4Recomp 1.3.0-T0.2
++
++**Tuning 0.2 for Linux. Tested on Bazzite with Logitech G29.**
++
++## New in Tuning 0.2
++- H-pattern shifting: map gears 1–6 and reverse in Wheel, including direct gear changes and neutral.
++- Optional progressive manual clutch: calibrate your pedal in Wheel, press it to change gear, and release gradually to engage.
++- Improved throttle response after manual clutch shifts, with the correct engaged-gear indicator.
++- New race replays preserve H shifting and clutch input. Earlier supported replay formats remain compatible.
++- Updated version and credits: made by Moesuito, modified by Guzz.
++
++## Included
++- G29 steering, pedals and real Force Feedback, with local SDL fixes.
++- IOP alarm cleanup for wheel use.
++- Install from your own compatible ISO through the launcher; it prepares the native Linux program locally.
++
++## Good to know
++- H shifting and manual clutch are off by default. Enable them in Wheel and select MT inside GT4.
++- Manual clutch is experimental for supported front- and rear-wheel-drive cars. All-wheel drive and ghost replays are not validated.
++- This Linux recipe supports GT4 NTSC-U v2.00. Spec II and PAL editions are outside its scope.
++- Your ISO and saves remain yours. No game data is included in this download.
+diff --git a/launcher/crates/gt4l-core/src/lib.rs b/launcher/crates/gt4l-core/src/lib.rs
+index 8ace3ebd..3476e0b7 100644
+--- a/launcher/crates/gt4l-core/src/lib.rs
++++ b/launcher/crates/gt4l-core/src/lib.rs
+@@ -48,6 +48,9 @@ pub use version::{ReleaseVersion, Version};
+ /// test build (the label comes from the `GT4_RELEASE_LABEL` build variable, read by build.rs; none = a stable build).
+ /// The Cargo package version stays numeric because the Windows file version must be.
+ pub const LAUNCHER_VERSION: &str = env!("GT4_LAUNCHER_VERSION");
++/// Linux Tuning build identity. The upstream version remains the compatibility
++/// version for its update and installation bookkeeping.
++pub const TUNING_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "-T0.2");
+ /// The release label of this build: `rc5`, or empty for a stable build.
+ pub const RELEASE_LABEL: &str = env!("GT4_RELEASE_LABEL");
+ 
+diff --git a/launcher/crates/gt4l-tauri/src/commands.rs b/launcher/crates/gt4l-tauri/src/commands.rs
+index 32a5be9d..afe10ffb 100644
+--- a/launcher/crates/gt4l-tauri/src/commands.rs
++++ b/launcher/crates/gt4l-tauri/src/commands.rs
+@@ -18,7 +18,7 @@ use gt4l_core::launch;
+ use gt4l_core::paths::{self, DataDirs};
+ use gt4l_core::settings;
+ use gt4l_core::shader_prepare::{GaveUp, PrepareOutcome};
+-use gt4l_core::{Settings, LAUNCHER_VERSION};
++use gt4l_core::{Settings, TUNING_VERSION as LAUNCHER_VERSION};
+ use gt4l_disc::setup::{self as disc_setup, Installed};
+ use gt4l_platform::game;
+ use serde::Serialize;
+@@ -1576,6 +1576,7 @@ pub struct AboutInfo {
+ // first, embedded by build.rs (a version without its own short notes does not build). The home page renders the
+ // Markdown itself and shows no raw HTML; its arrows step through the older notes.
+ include!(concat!(env!("OUT_DIR"), "/release_notes.rs"));
++const TUNING_RELEASE_NOTES: &str = include_str!("../../../../docs/release-notes/launcher/1.3.0-T0.2.md");
+ 
+ /// The links the home screen may open (owner, 2026-10-23), by name: the page never passes an address.
+ /// `kofi`: "Support the project" (top right); `youtube`: "Moesuito" in the version line (bottom right).
+@@ -1613,7 +1614,11 @@ pub struct ReleaseNote {
+ /// The embedded notes grouped by version, newest first (TASK-102: en-US plus every translated folder).
+ #[tauri::command]
+ pub fn release_notes() -> ReleaseNotes {
+-    let mut releases: Vec<ReleaseNote> = Vec::new();
++    let mut releases = vec![ReleaseNote {
++        version: LAUNCHER_VERSION.to_string(),
++        markdown: TUNING_RELEASE_NOTES.to_string(),
++        translations: std::collections::BTreeMap::new(),
++    }];
+     for (tag, version, markdown) in RELEASE_NOTES {
+         let index = match releases.iter().position(|note| note.version == *version) {
+             Some(index) => index,
+@@ -1634,7 +1639,7 @@ pub fn release_notes() -> ReleaseNotes {
+     }
+     // A translation whose version has no en-US note is not shown (the build keeps the en-US note of this version).
+     releases.retain(|note| !note.markdown.is_empty());
+-    ReleaseNotes { version: env!("CARGO_PKG_VERSION").to_string(), releases }
++    ReleaseNotes { version: LAUNCHER_VERSION.to_string(), releases }
+ }
+ 
+ /// Opens one of the `PROJECT_LINKS` in the default browser. Any other name is refused.
+diff --git a/launcher/crates/gt4l-tauri/src/main.rs b/launcher/crates/gt4l-tauri/src/main.rs
+index e10f3b40..85c555ce 100644
+--- a/launcher/crates/gt4l-tauri/src/main.rs
++++ b/launcher/crates/gt4l-tauri/src/main.rs
+@@ -34,7 +34,7 @@ use std::time::Instant;
+ 
+ use tauri::Manager;
+ 
+-use gt4l_core::LAUNCHER_VERSION;
++use gt4l_core::TUNING_VERSION as LAUNCHER_VERSION;
+ 
+ fn main() {
+     // TASK-091 (1.2.1 start-up timings): the time from this point to `ui_ready` is logged, with the steps before the window.
+@@ -97,7 +97,7 @@ fn main() {
+     let _ = std::fs::create_dir_all(dirs.root());
+     // TASK-112: one log file for this launch, with a header (version, install kind, Windows, date).
+     let header = vec![
+-        format!("GT4Recomp {}", gt4l_core::LAUNCHER_VERSION),
++        format!("GT4Recomp {LAUNCHER_VERSION}"),
+         format!("Install: {}", if portable { "portable" } else { "installer" }),
+         format!("Windows: {}", gt4l_platform::system::windows_version()),
+         format!("Date: {}", gt4l_core::logs::LocalTime::stamp(&gt4l_platform::system::local_time())),
+diff --git a/launcher/crates/gt4l-tauri/ui/dev/focus-check.js b/launcher/crates/gt4l-tauri/ui/dev/focus-check.js
+index 194b9763..319149ba 100644
+--- a/launcher/crates/gt4l-tauri/ui/dev/focus-check.js
++++ b/launcher/crates/gt4l-tauri/ui/dev/focus-check.js
+@@ -810,19 +810,18 @@
+     await wait(800);
+     check("the intro plays once for 1.3.0 and never for a version without one", first && !second && !other, [first, second, other].join(" "));
+     var support = document.querySelector(".support");
+-    check("Support the project with the Ko-fi cup sits on the home screen", !!support && !!support.querySelector(".support-cup") &&
+-      new RegExp(T("home.support")).test(support.textContent), "");
++    check("Tuning home has no donation button", !support && !document.querySelector(".support-cup"), "");
+     var credit = document.querySelector(".home-version");
+-    check("the version line credits Moesuito as a link", /GT4Recomp .* - Made with passion, by Moesuito$/.test(credit.textContent) &&
++    check("the version line credits Moesuito as a link", /GT4Recomp 1\.3\.0-T0\.2 · Made by Moesuito · Modified by Guzz$/.test(credit.textContent) &&
+       !!credit.querySelector(".home-author"), credit.textContent);
+     var older = notes.querySelectorAll(".notes-arrow")[0];
+     var newer = notes.querySelectorAll(".notes-arrow")[1];
+     var shownVersion = function () { return document.querySelector(".home-notes-version").textContent; };
+-    check("the notes open on the newest release; newer is disabled at the start", shownVersion() === "1.3.0" &&
++    check("the notes open on the newest release; newer is disabled at the start", shownVersion() === "1.3.0-T0.2" &&
+       newer.disabled && !older.disabled, shownVersion());
+     older.click();
+     await wait(100);
+-    check("the left arrow shows an older release, sliding in from the left", shownVersion() === "1.2.3" &&
++    check("the left arrow shows an older release, sliding in from the left", shownVersion() === "1.3.0" &&
+       !!notes.querySelector(".home-notes-page.enter-from-left") && !newer.disabled, shownVersion());
+     for (var step = 0; step < 10 && !older.disabled; step++) {
+       older.click();
+@@ -1612,16 +1611,15 @@
+     var play = document.querySelector(".play");
+     check("pt-BR: the home button reads Jogar", !!play && play.textContent === "Jogar", play ? play.textContent : "no play");
+     var support = document.querySelector(".support");
+-    check("pt-BR: the support button reads Ajude o projeto", !!support && support.textContent.indexOf("Ajude o projeto") >= 0,
+-      support ? support.textContent : "no support");
++    check("pt-BR: Tuning home has no donation button", !support, "");
+     var credit = document.querySelector(".home-version");
+-    check("pt-BR: the credit line stays in English", !!credit && credit.textContent.indexOf("Made with passion, by Moesuito") >= 0,
++    check("pt-BR: the credit line stays in English", !!credit && credit.textContent.indexOf("Made by Moesuito · Modified by Guzz") >= 0,
+       credit ? credit.textContent : "no credit");
+     var notesTitle = document.querySelector(".home-notes-title");
+     check("pt-BR: the What's new card reads Novidades", !!notesTitle && notesTitle.textContent === "Novidades",
+       notesTitle ? notesTitle.textContent : "no card");
+     var notesBody = document.querySelector(".home-notes-body");
+-    check("pt-BR: the release notes come in Portuguese", !!notesBody && notesBody.textContent.indexOf("Novidades") >= 0,
++    check("pt-BR: current Tuning release notes remain in English", !!notesBody && notesBody.textContent.indexOf("Tuning 0.2 for Linux") >= 0,
+       notesBody ? notesBody.textContent.slice(0, 60) : "no notes");
+     await routeTo("#/settings/general");
+     await wait(400);
+@@ -1948,6 +1946,8 @@
+     var before = null;
+     try { before = root.localStorage.getItem(key); root.localStorage.removeItem(key); } catch (error) { return; }
+     try {
++      check("Tuning does not show the upstream Spec II intro", GT4.intro.baseVersion("1.3.0-T0.2") === "" &&
++        GT4.intro.maybePlay("1.3.0-T0.2") === false && !GT4.intro.isPlaying(), "");
+       check("the intro base version drops the rc suffix", GT4.intro.baseVersion("1.3.0-rc5") === "1.3.0" && GT4.intro.baseVersion("1.3.0") === "1.3.0", "");
+       if (document.hidden) {
+         check("a hidden page does not start the intro", GT4.intro.maybePlay("1.3.0-rc5") === false && !GT4.intro.isPlaying(), "");
+diff --git a/launcher/crates/gt4l-tauri/ui/dev/mock-data.js b/launcher/crates/gt4l-tauri/ui/dev/mock-data.js
+index ed27c670..d3e099c5 100644
+--- a/launcher/crates/gt4l-tauri/ui/dev/mock-data.js
++++ b/launcher/crates/gt4l-tauri/ui/dev/mock-data.js
+@@ -968,8 +968,9 @@
+         // 1.3.0 is sample text; the older entries are copies of docs/release-notes/launcher/<version>.md (the real build
+         // embeds every short notes file up to its own version, newest first).
+         return {
+-          version: "1.3.0",
++          version: "1.3.0-T0.2",
+           releases: [
++            { version: "1.3.0-T0.2", markdown: "# GT4Recomp 1.3.0-T0.2\n\n**Tuning 0.2 for Linux. Tested on Bazzite with Logitech G29.**\n\n## New in Tuning 0.2\n- H-pattern shifting: map gears 1\u20136 and reverse in Wheel, including direct gear changes and neutral.\n- Optional progressive manual clutch: calibrate your pedal in Wheel, press it to change gear, and release gradually to engage.\n- Improved throttle response after manual clutch shifts, with the correct engaged-gear indicator.\n- New race replays preserve H shifting and clutch input. Earlier supported replay formats remain compatible.\n- Updated version and credits: made by Moesuito, modified by Guzz.\n\n## Included\n- G29 steering, pedals and real Force Feedback, with local SDL fixes.\n- IOP alarm cleanup for wheel use.\n- Install from your own compatible ISO through the launcher; it prepares the native Linux program locally.\n\n## Good to know\n- H shifting and manual clutch are off by default. Enable them in Wheel and select MT inside GT4.\n- Manual clutch is experimental for supported front- and rear-wheel-drive cars. All-wheel drive and ghost replays are not validated.\n- This Linux recipe supports GT4 NTSC-U v2.00. Spec II and PAL editions are outside its scope.\n- Your ISO and saves remain yours. No game data is included in this download.\n", translations: {} },
+             { version: "1.3.0", markdown: "# GT4Recomp 1.3.0\n\n**Gran Turismo 4 Spec II comes to GT4Recomp.**\n\n## New\n- **Spec II 1.10** runs next to the normal game, with upscaling and texture packs.\n- Pick the version under **Play**: Normal or Spec II. Each keeps its own saves.\n- A **What's new** panel on the home screen, with every past update.\n- A portable version: carry the whole folder to another PC.\n\n## Good to know\n- Spec II needs your own Spec II 1.10 disc image (the Brazilian Portuguese edition works too).", translations: { "pt-BR": "# GT4Recomp 1.3.0\n\n**Gran Turismo 4 Spec II chega ao GT4Recomp.**\n\n## Novidades\n- **Spec II 1.10** roda ao lado do jogo normal, com upscaling e pacotes de texturas.\n- Escolha a versão em **Jogar**: Normal ou Spec II. Cada uma mantém os próprios saves.\n- Um painel **Novidades** na tela inicial, com todas as atualizações anteriores.\n- Uma versão portátil: leve a pasta inteira para outro PC.\n\n## Bom saber\n- O Spec II precisa da sua própria imagem de disco do Spec II 1.10 (a edição em português do Brasil também funciona)." } },
+             { version: "1.2.3", markdown: "# GT4Recomp 1.2.3\n\n**Quick fixes and a desktop shortcut.**\n\n## Fixes\n- The game no longer crashes at start for players who were not on GSdx.\n\n## New\n- Texture packs can go straight into the Textures folder, with no extra subfolder.\n- The installer can create a **Gran Turismo 4** shortcut on your desktop.\n- GSdx is now the only renderer; our own renderer, CoreGS 2.0, is coming later.\n", translations: { "pt-BR": "# GT4Recomp 1.2.3\n\n**Correções rápidas e um atalho na área de trabalho.**\n\n## Correções\n- O jogo não trava mais ao iniciar para quem não estava usando o GSdx.\n\n## Novidades\n- Pacotes de texturas podem ir direto para a pasta Textures, sem subpasta extra.\n- O instalador pode criar um atalho **Gran Turismo 4** na sua área de trabalho.\n- O GSdx agora é o único renderizador; nosso próprio renderizador, o CoreGS 2.0, chega depois.\n" } },
+             { version: "1.2.2", markdown: "# GT4Recomp 1.2.2\n\n**A lighter game on your processor.**\n\n## Performance\n- **About 15% less processor work** per frame in the heaviest races, so slower PCs keep 60 FPS more easily.\n- The picture is exactly the same as before.\n", translations: { "pt-BR": "# GT4Recomp 1.2.2\n\n**Um jogo mais leve para o seu processador.**\n\n## Desempenho\n- **Cerca de 15% menos trabalho do processador** por quadro nas corridas mais pesadas, então PCs mais lentos mantêm 60 FPS com mais facilidade.\n- A imagem continua exatamente igual à de antes.\n" } },
+@@ -986,8 +987,8 @@
+         return null;
+       case "about_info":
+         return {
+-          version: "1.3.0",
+-          gt4recomp: "1.3.0",
++          version: "1.3.0-T0.2",
++          gt4recomp: "1.3.0-T0.2",
+           gt4gs: "1.2.1",
+           disc_path: "D:\\Games\\PS2\\Gran Turismo 4 (USA) (v2.00).iso",
+           game_files: "C:\\Program Files\\GT4Recomp\\data\\games\\" + selectedGame + "\\disc",
+diff --git a/launcher/crates/gt4l-tauri/ui/js/intro.js b/launcher/crates/gt4l-tauri/ui/js/intro.js
+index 7ebcf9ca..c22813ac 100644
+--- a/launcher/crates/gt4l-tauri/ui/js/intro.js
++++ b/launcher/crates/gt4l-tauri/ui/js/intro.js
+@@ -32,6 +32,8 @@
+ 
+   // "1.3.0-rc5" -> "1.3.0": a release candidate plays the intro of the version it leads to.
+   function baseVersion(version) {
++    // The Linux Tuning home has its own release notes, not the upstream Spec II announcement.
++    if (/-T[0-9]/.test(String(version || ""))) { return ""; }
+     return String(version || "").replace(/[-+].*$/, "");
+   }
+ 
+diff --git a/launcher/crates/gt4l-tauri/ui/js/pages/home.js b/launcher/crates/gt4l-tauri/ui/js/pages/home.js
+index 8718f07f..d2ab9602 100644
+--- a/launcher/crates/gt4l-tauri/ui/js/pages/home.js
++++ b/launcher/crates/gt4l-tauri/ui/js/pages/home.js
+@@ -10,9 +10,8 @@
+  * Patch notes (TASK-099): a glass card on the right shows the release notes embedded in the launcher (release_notes:
+  * every release up to this version, newest first), rendered by js/markdown.js; arrows in its header step back through
+  * the older releases.
+- * Support (owner, 2026-10-23): "Support the project" with the Ko-fi cup at the foot of the What's new card opens Ko-fi; the
+- * version line at
+- * the bottom right reads "GT4Recomp <version> - Made with passion, by Moesuito", Moesuito opening the YouTube channel
++ * Tuning: no donation button. The version line at the bottom right credits the
++ * original author and the Tuning modifier, with Moesuito opening the YouTube channel
+  * (open_link with a name; the addresses are fixed in the launcher).
+  * Controller: A or Start = Play (or Install), Y = Settings, LB / RB = the other game. Hints show only once a pad is used.
+  * Play is glass when idle (no focus): it takes the solid white state only when focused or hovered.
+@@ -418,16 +417,13 @@
+       var versionText = h("span", { text: "GT4Recomp" });
+       var versionLabel = h("div", { class: "home-version" }, [
+         versionText,
+-        h("span", { class: "home-version-credit", text: " - Made with passion, by " }),
++        h("span", { class: "home-version-credit", text: " · Made by " }),
+         h("button", { class: "home-author", type: "button", title: GT4.t("home.youtube_title"),
+-          on: { click: function () { openLink("youtube"); } } }, "Moesuito")
++          on: { click: function () { openLink("youtube"); } } }, "Moesuito"),
++        h("span", { class: "home-version-credit", text: " · Modified by " }),
++        h("strong", { text: "Guzz" })
+       ]);
+       page.appendChild(versionLabel);
+-      var supportButton = h("button", { class: "support", type: "button", title: GT4.t("home.support_title"),
+-        on: { click: function () { openLink("kofi"); } } }, [
+-        h("img", { class: "support-cup", src: "assets/kofi-cup.avif", alt: "" }),
+-        h("span", { text: GT4.t("home.support") })
+-      ]);
+       call("about_info").then(function (info) {
+         versionText.textContent = "GT4Recomp " + (info.version || "");
+         // The 1.3.0 intro, once per version (js/intro.js). The dev mock plays it only with ?intro=1, so the focus checks
+@@ -454,8 +450,7 @@
+           h("span", { class: "home-notes-title", text: GT4.t("home.whats_new") }),
+           h("span", { class: "home-notes-pager" }, [notesOlder, notesVersion, notesNewer])
+         ]),
+-        notesBody,
+-        supportButton
++        notesBody
+       ]);
+       notesCard.hidden = true;
+       page.appendChild(notesCard);

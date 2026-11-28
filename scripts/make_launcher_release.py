@@ -37,8 +37,10 @@ def main():
         if not shutil.which(command):
             parser.error("Maintainer build tool missing: " + command)
     version = (ROOT / "VERSION").read_text().strip()
-    if not version or any(c not in "0123456789.-abcdefghijklmnopqrstuvwxyz" for c in version):
+    if not version or any(c not in "0123456789.-abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ" for c in version):
         raise ValueError("Unsupported release version")
+    if version.encode() not in launcher_bytes:
+        raise ValueError("Launcher build does not contain the VERSION identity; rebuild the Tuning launcher first")
     build = ROOT / ".work/launcher-release-build"
     build.mkdir(parents=True, exist_ok=True)
     runtime_pin = json.loads((ROOT / "installer/runtime.lock.json").read_text())["runtime"]

@@ -1,0 +1,1609 @@
+diff --git a/launcher/crates/gt4l-core/src/wheel.rs b/launcher/crates/gt4l-core/src/wheel.rs
+index 29d173fd..0ff1759f 100644
+--- a/launcher/crates/gt4l-core/src/wheel.rs
++++ b/launcher/crates/gt4l-core/src/wheel.rs
+@@ -63,8 +63,8 @@ pub const BUTTON_SLOTS: [ButtonSlot; 16] = [
+     ButtonSlot { id: "start", dfp: "start" },
+ ];
+ 
+-/// The analog inputs besides steering. The handbrake presses the DFP's Circle past half travel; the clutch is never sent
+-/// to the game (the DFP has none) and exists for the launcher's live view.
++/// The analog inputs besides steering. The handbrake presses the DFP's Circle past half travel; the clutch bypasses
++/// the DFP (which has none) only when the opt-in H-pattern manual-clutch mod is enabled.
+ pub const PEDALS: [&str; 4] = ["throttle", "brake", "handbrake", "clutch"];
+ 
+ pub const PEDAL_MODES: [&str; 5] = ["inverted", "normal", "positive", "combined_negative", "combined_positive"];
+@@ -79,7 +79,7 @@ pub const SLOT_COMMENT: &str = "\
+ #   r1 -> DFP R2                                l1 -> DFP L2
+ #   r3, l3, select, start -> R3, L3, Select, Start
+ #   dpad_up, dpad_right, dpad_down, dpad_left -> the DFP's D-pad (hat)
+-# [handbrake] presses Circle past half travel. [clutch] is for the launcher's live view only: the DFP has no clutch.
++# [handbrake] presses Circle past half travel. [clutch] feeds the opt-in manual clutch; the DFP itself has no clutch.
+ # rotation_degrees is the wheel's own lock-to-lock range; set the same number in the wheel's software (900 for GT4).
+ ";
+ 
+@@ -125,12 +125,14 @@ pub const SHIFTER_POSITIONS: [&str; 7] = ["gear_1", "gear_2", "gear_3", "gear_4"
+ #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+ pub struct ShifterConfig {
+     pub enabled: bool,
++    #[serde(default)]
++    pub manual_clutch: bool,
+     pub bindings: BTreeMap<String, String>,
+ }
+ 
+ impl Default for ShifterConfig {
+     fn default() -> Self {
+-        Self { enabled: false, bindings: SHIFTER_POSITIONS.iter().map(|name| (name.to_string(), String::new())).collect() }
++        Self { enabled: false, manual_clutch: false, bindings: SHIFTER_POSITIONS.iter().map(|name| (name.to_string(), String::new())).collect() }
+     }
+ }
+ 
+@@ -708,6 +710,8 @@ impl WheelConfig {
+                 "shifter" => {
+                     if key == "enabled" {
+                         config.shifter.enabled = parse_bool(value).map_err(at)?;
++                    } else if key == "manual_clutch" {
++                        config.shifter.manual_clutch = parse_bool(value).map_err(at)?;
+                     } else if SHIFTER_POSITIONS.contains(&key) {
+                         let source = parse_source(unquote(value).map_err(at)?).map_err(at)?;
+                         if source.as_ref().is_some_and(|source| source.kind == SourceKind::Axis) {
+@@ -771,6 +775,10 @@ impl WheelConfig {
+         if self.shifter.enabled && !self.shifter.complete() {
+             return Err("Map all six gears and reverse before enabling the H-shifter".into());
+         }
++        if self.shifter.manual_clutch && (!self.shifter.enabled ||
++            !parse_source(&self.clutch.source)?.is_some_and(|source| source.kind == SourceKind::Axis)) {
++            return Err("Manual clutch requires an enabled H-shifter and an analog clutch axis".into());
++        }
+         let mut seen = Vec::new();
+         for (position, text) in &self.shifter.bindings {
+             if !SHIFTER_POSITIONS.contains(&position.as_str()) {
+@@ -895,6 +903,7 @@ impl WheelConfig {
+         ));
+         out.push_str("[shifter]\n");
+         out.push_str(&format!("enabled = {}\n", self.shifter.enabled));
++        out.push_str(&format!("manual_clutch = {}\n", self.shifter.manual_clutch));
+         for position in SHIFTER_POSITIONS {
+             let source = self.shifter.bindings.get(position).map(String::as_str).unwrap_or_default();
+             out.push_str(&format!("{position} = \"{}\"\n", normalize_source(source).unwrap_or_default()));
+@@ -947,7 +956,11 @@ impl WheelConfig {
+         let mut next = self.clone();
+         match key {
+             "wheel.enabled" => next.enabled = as_bool()?,
+-            "shifter.enabled" => next.shifter.enabled = as_bool()?,
++            "shifter.enabled" => {
++                next.shifter.enabled = as_bool()?;
++                if !next.shifter.enabled { next.shifter.manual_clutch = false; }
++            }
++            "shifter.manual_clutch" => next.shifter.manual_clutch = as_bool()?,
+             "wheel.device_guid" => next.device_guid = as_text()?.trim().to_ascii_lowercase(),
+             "wheel.device_name" => next.device_name = plain_text(&as_text()?),
+             "wheel.preset" => next.preset = plain_text(&as_text()?),
+@@ -1093,6 +1106,7 @@ impl WheelConfig {
+             }
+         }
+         if !next.shifter.complete() { next.shifter.enabled = false; }
++        next.disable_unavailable_manual_clutch();
+         next.validate()?;
+         *self = next;
+         Ok(taken_from)
+@@ -1122,11 +1136,19 @@ impl WheelConfig {
+             }
+         }
+         if !next.shifter.complete() { next.shifter.enabled = false; }
++        next.disable_unavailable_manual_clutch();
+         next.validate()?;
+         *self = next;
+         Ok(())
+     }
+ 
++    fn disable_unavailable_manual_clutch(&mut self) {
++        if !self.shifter.enabled ||
++            !parse_source(&self.clutch.source).ok().flatten().is_some_and(|source| source.kind == SourceKind::Axis) {
++            self.shifter.manual_clutch = false;
++        }
++    }
++
+     /// Every axis source the steering and the pedals use (the capture of a button ignores them).
+     pub fn analog_sources(&self) -> Vec<String> {
+         let mut list = vec![self.steering.source.clone()];
+@@ -1519,6 +1541,56 @@ start = [\"btn:9\"]
+         let _ = fs::remove_dir_all(dir);
+     }
+ 
++    #[test]
++    fn manual_clutch_is_opt_in_and_requires_h_and_an_analog_pedal() {
++        let mut config = mapped_shifter();
++        assert!(!config.shifter.manual_clutch);
++        assert!(config.set_setting("shifter.manual_clutch", &serde_json::json!(true)).is_err());
++        config.set_setting("shifter.enabled", &serde_json::json!(true)).unwrap();
++        config.set_setting("shifter.manual_clutch", &serde_json::json!(true)).unwrap();
++        assert!(config.shifter.manual_clutch);
++        assert_eq!(WheelConfig::from_toml(&config.to_toml()).unwrap(), config);
++        let old = config.to_toml().replace("manual_clutch = true\n", "");
++        assert!(!WheelConfig::from_toml(&old).unwrap().shifter.manual_clutch);
++        let mut invalid = config.clone();
++        invalid.clutch.source = "btn:24".into();
++        assert!(invalid.validate().is_err());
++        assert!(WheelConfig::from_toml(&invalid.to_toml()).is_err());
++        config.set_setting("shifter.enabled", &serde_json::json!(false)).unwrap();
++        assert!(!config.shifter.manual_clutch, "turning H off turns manual clutch off");
++    }
++
++    #[test]
++    fn changing_required_bindings_turns_manual_clutch_off() {
++        let mut config = mapped_shifter();
++        config.set_setting("shifter.enabled", &serde_json::json!(true)).unwrap();
++        config.set_setting("shifter.manual_clutch", &serde_json::json!(true)).unwrap();
++        config.reset_binding("clutch", true, &WheelConfig::default()).unwrap();
++        assert!(!config.shifter.manual_clutch, "clearing the clutch removes manual mode");
++        config.assign_binding("clutch", "axis:1", None, false).unwrap();
++        config.set_setting("shifter.manual_clutch", &serde_json::json!(true)).unwrap();
++        config.assign_binding("clutch", "btn:24", None, false).unwrap();
++        assert!(!config.shifter.manual_clutch, "a digital clutch mapping removes manual mode");
++        config.assign_binding("clutch", "axis:1", None, false).unwrap();
++        config.set_setting("shifter.manual_clutch", &serde_json::json!(true)).unwrap();
++        config.reset_binding("shifter.gear_1", true, &WheelConfig::default()).unwrap();
++        assert!(!config.shifter.enabled && !config.shifter.manual_clutch, "clearing an H gate removes both modes");
++    }
++
++    #[test]
++    fn manual_clutch_survives_saved_presets_and_json_without_it_stays_off() {
++        let mut config = mapped_shifter();
++        config.set_setting("shifter.enabled", &serde_json::json!(true)).unwrap();
++        config.set_setting("shifter.manual_clutch", &serde_json::json!(true)).unwrap();
++        let dir = scratch("manual-clutch");
++        save_preset(&dir, "Manual clutch", &config).unwrap();
++        assert!(read_preset(&dir, "Manual clutch").unwrap().shifter.manual_clutch);
++        let mut old_json = serde_json::to_value(&config).unwrap();
++        old_json["shifter"].as_object_mut().unwrap().remove("manual_clutch");
++        assert!(!serde_json::from_value::<WheelConfig>(old_json).unwrap().shifter.manual_clutch);
++        let _ = fs::remove_dir_all(dir);
++    }
++
+     #[test]
+     fn the_default_is_the_games_default_and_off() {
+         let config = WheelConfig::default();
+diff --git a/launcher/crates/gt4l-tauri/src/tuning_builder.rs b/launcher/crates/gt4l-tauri/src/tuning_builder.rs
+index 52c1e08d..06f387b1 100644
+--- a/launcher/crates/gt4l-tauri/src/tuning_builder.rs
++++ b/launcher/crates/gt4l-tauri/src/tuning_builder.rs
+@@ -85,9 +85,10 @@ fn validate_program(game_dir: &Path, data_root: &Path) -> Result<PathBuf, String
+     ).map_err(|error| format!("runtime capabilities: {error}"))?;
+     if marker.get("schema_version").and_then(|value| value.as_u64()) != Some(1)
+         || !marker.get("features").and_then(|value| value.as_array())
+-            .is_some_and(|features| features.iter().any(|value| value.as_str() == Some("direct-h-shifter-v1")))
++            .is_some_and(|features| ["direct-h-shifter-v1", "manual-clutch-v1"].iter()
++                .all(|required| features.iter().any(|value| value.as_str() == Some(*required))))
+     {
+-        return Err("the game must be prepared again before using the H-shifter launcher".into());
++        return Err("the game must be prepared again before using the manual-clutch launcher".into());
+     }
+     Ok(directory)
+ }
+@@ -243,7 +244,7 @@ mod tests {
+             fs::write(game.join("gt4"), b"fixture program").unwrap();
+             fs::set_permissions(game.join("gt4"), fs::Permissions::from_mode(0o755)).unwrap();
+             fs::write(game.join("lib/libSDL3.so.0"), b"fixture SDL").unwrap();
+-            fs::write(game.join("tunning-runtime.json"), br#"{"schema_version":1,"features":["direct-h-shifter-v1"]}"#).unwrap();
++            fs::write(game.join("tunning-runtime.json"), br#"{"schema_version":1,"features":["direct-h-shifter-v1","manual-clutch-v1"]}"#).unwrap();
+             game
+         }
+     }
+@@ -281,6 +282,8 @@ mod tests {
+         assert!(!program_ready(Some(&game), &fixture.0));
+         fs::write(game.join("tunning-runtime.json"), br#"{"schema_version":1,"features":[]}"#).unwrap();
+         assert!(!program_ready(Some(&game), &fixture.0));
++        fs::write(game.join("tunning-runtime.json"), br#"{"schema_version":1,"features":["direct-h-shifter-v1","direct-h-shifter-replay-v1"]}"#).unwrap();
++        assert!(!program_ready(Some(&game), &fixture.0), "a runtime without the clutch must be prepared again");
+     }
+ 
+     #[test]
+diff --git a/launcher/crates/gt4l-tauri/ui/dev/nav-test.js b/launcher/crates/gt4l-tauri/ui/dev/nav-test.js
+index a07e93a0..13af9874 100644
+--- a/launcher/crates/gt4l-tauri/ui/dev/nav-test.js
++++ b/launcher/crates/gt4l-tauri/ui/dev/nav-test.js
+@@ -156,8 +156,10 @@ function startNavTest(root) {
+   same("reopening Settings puts focus on the tab list", reopened.level, FL.SIDE);
+   same("reopening keeps the remembered rows", FL.rowFor(FL.select(reopened, "graphics")), "fxaa");
+ 
+-  same("the tab-list footer shows A Enter, B Back, LB RB Tabs", FL.footer(FL.SIDE).map(function (item) { return item.key + " " + item.label; }).join("|"), "A Enter|B Back|LB RB Tabs");
+-  same("the content footer shows A Select, B Tabs", FL.footer(FL.CONTENT).map(function (item) { return item.key + " " + item.label; }).join("|"), "A Select|B Tabs");
++  same("the tab-list footer shows A Enter, B Back, LB RB Tabs", FL.footer(FL.SIDE).map(function (item) { return item.key + " " + item.label; }).join("|"),
++    "A " + root.GT4.t("hint.enter") + "|B " + root.GT4.t("hint.back") + "|LB RB " + root.GT4.t("hint.tabs"));
++  same("the content footer shows A Select, B Tabs", FL.footer(FL.CONTENT).map(function (item) { return item.key + " " + item.label; }).join("|"),
++    "A " + root.GT4.t("hint.select") + "|B " + root.GT4.t("hint.tabs"));
+ 
+   // Preview and focus (js/focus-levels.js onContentFocus): drawing a tab's content never moves focus.
+   var sidePreview = FL.start("saves");
+@@ -393,7 +395,14 @@ function startNavTest(root) {
+   shifterDevice.pressed = [15, 18];
+   expect("H two gates pressed are ambiguous", wm.shifterLive(shifterConfig, [shifterDevice], 77).status, "ambiguous");
+   expect("H disconnect is unavailable, not neutral", wm.shifterLive(shifterConfig, [], 77).status, "unavailable");
++  expect("manual clutch needs an analog pedal mapping", wm.manualClutchReady(shifterConfig), false);
++  shifterConfig.clutch = { source: "axis:1" };
++  expect("manual clutch reuses the mapped clutch axis", wm.manualClutchReady(shifterConfig), true);
++  shifterConfig.clutch.source = "btn:24";
++  expect("a button cannot provide manual clutch travel", wm.manualClutchReady(shifterConfig), false);
++  shifterConfig.clutch.source = "axis:1";
+   shifterConfig.shifter.enabled = false;
++  expect("manual clutch requires enabled H shifting", wm.manualClutchReady(shifterConfig), false);
+   expect("H is opt-in", wm.shifterLive(shifterConfig, [shifterDevice], 77).status, "off");
+   expect("the Wheel page reads an H binding", wm.sourcesOf(shifterConfig, "shifter.gear_4")[0], "btn:15");
+ 
+diff --git a/launcher/crates/gt4l-tauri/ui/js/pages/wheel.js b/launcher/crates/gt4l-tauri/ui/js/pages/wheel.js
+index 5137ba01..3af5b54a 100644
+--- a/launcher/crates/gt4l-tauri/ui/js/pages/wheel.js
++++ b/launcher/crates/gt4l-tauri/ui/js/pages/wheel.js
+@@ -530,7 +530,12 @@
+       var row = toggleRow("wheel-shifter-enabled", "shifter.enabled", t("wheel.shifter.enable"),
+         complete ? t("wheel.shifter.ready") : t("wheel.shifter.map_first"), !!(cfg && cfg.shifter && cfg.shifter.enabled));
+       row.disabled = locked() || gameRunning() || !cfg || (!complete && !row.current);
+-      rowNodes([row], shifterToggle);
++      var clutchReady = M.manualClutchReady(cfg);
++      var clutchRow = toggleRow("wheel-shifter-manual-clutch", "shifter.manual_clutch", t("wheel.shifter.manual_clutch"),
++        clutchReady ? t("wheel.shifter.manual_clutch_help") : t("wheel.shifter.manual_clutch_map_first"),
++        !!(cfg && cfg.shifter && cfg.shifter.manual_clutch));
++      clutchRow.disabled = locked() || gameRunning() || !cfg || (!clutchReady && !clutchRow.current);
++      rowNodes([row, clutchRow], shifterToggle);
+       Object.keys(shifterRows).forEach(function (target) {
+         var controls = shifterRows[target], sources = M.sourcesOf(cfg, target);
+         controls.source.textContent = sources.length ? sourceText(sources[0]) : t("wheel.unbound");
+@@ -538,8 +543,8 @@
+         controls.map.disabled = locked() || gameRunning();
+         controls.clear.disabled = locked() || gameRunning() || !sources.length;
+       });
+-      if (focusId === "wheel-shifter-enabled") {
+-        var toggle = shifterToggle.querySelector('[data-setting="wheel-shifter-enabled"]');
++      if (focusId === "wheel-shifter-enabled" || focusId === "wheel-shifter-manual-clutch") {
++        var toggle = shifterToggle.querySelector('[data-setting="' + focusId + '"]');
+         if (toggle) { toggle.focus({ preventScroll: true }); }
+       }
+       paintShifterLive();
+diff --git a/launcher/crates/gt4l-tauri/ui/js/wheel-model.js b/launcher/crates/gt4l-tauri/ui/js/wheel-model.js
+index e5efc96f..6a6d21d2 100644
+--- a/launcher/crates/gt4l-tauri/ui/js/wheel-model.js
++++ b/launcher/crates/gt4l-tauri/ui/js/wheel-model.js
+@@ -257,6 +257,11 @@
+     return SHIFTER_POSITIONS.every(function (name) { return !!bindings[name]; });
+   }
+ 
++  function manualClutchReady(config) {
++    var source = parseSource(config && config.clutch && config.clutch.source);
++    return !!(config && config.shifter && config.shifter.enabled && source && source.kind === "axis");
++  }
++
+   // Mirrors the native input validity contract; missing devices never mean neutral.
+   function shifterLive(config, live, primary) {
+     if (!config || !config.shifter || !config.shifter.enabled) { return { status: "off", gear: 0 }; }
+@@ -355,6 +360,7 @@
+     SHIFTER_POSITIONS: SHIFTER_POSITIONS,
+     shifterPosition: shifterPosition,
+     shifterComplete: shifterComplete,
++    manualClutchReady: manualClutchReady,
+     shifterLive: shifterLive,
+     CONTROLS: CONTROLS,
+     PEDALS: PEDALS,
+diff --git a/launcher/crates/gt4l-tauri/ui/locales/en-US.json b/launcher/crates/gt4l-tauri/ui/locales/en-US.json
+index 808c99d5..22aa36f4 100644
+--- a/launcher/crates/gt4l-tauri/ui/locales/en-US.json
++++ b/launcher/crates/gt4l-tauri/ui/locales/en-US.json
+@@ -789,7 +789,7 @@
+   "wheel.pedal_short.handbrake": "Handbrake",
+   "wheel.sub.throttle": "The Driving Force Pro's accelerator",
+   "wheel.sub.brake": "The Driving Force Pro's brake",
+-  "wheel.sub.clutch": "Shown here only: the Driving Force Pro has no clutch",
++  "wheel.sub.clutch": "Mapped pedal for the optional manual clutch in H-pattern settings",
+   "wheel.sub.handbrake": "Presses Circle past half travel",
+   "wheel.control.cross": "Cross",
+   "wheel.control.circle": "Circle",
+@@ -938,7 +938,7 @@
+   "rust.wheel.could_not_save": "The wheel settings could not be saved: {error}",
+   "rust.wheel.unknown_template": "There is no wheel template named {name}.",
+   "wheel.shifter.title": "H-pattern shifting · Experimental",
+-  "wheel.shifter.note": "Applies on the next Play. Uses automatic clutch; manual clutch is not included. Replays made with this mod may differ.",
++  "wheel.shifter.note": "Applies on the next Play. Select Manual transmission in GT4. Automatic clutch stays active unless manual clutch is enabled.",
+   "wheel.shifter.enable": "Enable H-pattern shifting",
+   "wheel.shifter.mapping_help": "Map all six gears and reverse. Return the lever to neutral before mapping each position. Select Manual transmission in GT4.",
+   "wheel.shifter.ready": "The gate between positions is neutral. Clear a position to turn this mod off.",
+@@ -954,5 +954,8 @@
+   "wheel.shifter.status.off": "H-pattern shifting is off.",
+   "wheel.shifter.status.unavailable": "Shifter unavailable or mapping incomplete.",
+   "wheel.shifter.status.ambiguous": "Conflicting positions: check the mapping.",
+-  "wheel.shifter.status.neutral": "Selected position: N"
++  "wheel.shifter.status.neutral": "Selected position: N",
++  "wheel.shifter.manual_clutch": "Manual clutch",
++  "wheel.shifter.manual_clutch_help": "Experimental for front- or rear-wheel drive cars. Press Clutch fully to change gear; release gradually to engage. Neutral disconnects drive.",
++  "wheel.shifter.manual_clutch_map_first": "Enable H-pattern shifting and map Clutch to an analog axis first."
+ }
+diff --git a/launcher/crates/gt4l-tauri/ui/locales/pt-BR.json b/launcher/crates/gt4l-tauri/ui/locales/pt-BR.json
+index 03cccac1..5ae4fe80 100644
+--- a/launcher/crates/gt4l-tauri/ui/locales/pt-BR.json
++++ b/launcher/crates/gt4l-tauri/ui/locales/pt-BR.json
+@@ -789,7 +789,7 @@
+   "wheel.pedal_short.handbrake": "Freio de mão",
+   "wheel.sub.throttle": "O acelerador do Driving Force Pro",
+   "wheel.sub.brake": "O freio do Driving Force Pro",
+-  "wheel.sub.clutch": "Só aparece aqui: o Driving Force Pro não tem embreagem",
++  "wheel.sub.clutch": "Pedal mapeado para a embreagem manual opcional nas opções do câmbio em H",
+   "wheel.sub.handbrake": "Aperta Círculo depois da metade do curso",
+   "wheel.control.cross": "Cruz",
+   "wheel.control.circle": "Círculo",
+@@ -938,7 +938,7 @@
+   "rust.wheel.could_not_save": "Não foi possível salvar as configurações do volante: {error}",
+   "rust.wheel.unknown_template": "Não existe modelo de volante chamado {name}.",
+   "wheel.shifter.title": "Câmbio em H · Experimental",
+-  "wheel.shifter.note": "Vale no próximo Play. Usa embreagem automática; a embreagem manual ainda não está incluída. Replays feitos com este mod podem diferir.",
++  "wheel.shifter.note": "Vale no próximo Play. Selecione transmissão Manual no GT4. A embreagem continua automática até ativar a opção manual.",
+   "wheel.shifter.enable": "Ativar câmbio em H",
+   "wheel.shifter.mapping_help": "Mapeie as seis marchas e a ré. Volte a alavanca ao ponto morto antes de mapear cada posição. Selecione transmissão Manual no GT4.",
+   "wheel.shifter.ready": "O espaço entre as posições é o ponto morto. Limpar uma posição desativa este mod.",
+@@ -954,5 +954,8 @@
+   "wheel.shifter.status.off": "O câmbio em H está desativado.",
+   "wheel.shifter.status.unavailable": "Câmbio indisponível ou mapeamento incompleto.",
+   "wheel.shifter.status.ambiguous": "Posições em conflito: confira o mapeamento.",
+-  "wheel.shifter.status.neutral": "Posição selecionada: N"
++  "wheel.shifter.status.neutral": "Posição selecionada: N",
++  "wheel.shifter.manual_clutch": "Embreagem manual",
++  "wheel.shifter.manual_clutch_help": "Experimental para carros com tração dianteira ou traseira. Pise totalmente na Embreagem para trocar a marcha; solte aos poucos para acoplar. O ponto morto desacopla a transmissão.",
++  "wheel.shifter.manual_clutch_map_first": "Ative o câmbio em H e mapeie a Embreagem para um eixo analógico primeiro."
+ }
+diff --git a/native/hshifter.cpp b/native/hshifter.cpp
+index 3f52420e..e7dec80a 100644
+--- a/native/hshifter.cpp
++++ b/native/hshifter.cpp
+@@ -1,6 +1,7 @@
+ #include "hshifter.hpp"
+ 
+ #include <array>
++#include <bit>
+ #include <cmath>
+ #include <cstdio>
+ #include <cstring>
+@@ -17,6 +18,10 @@ constexpr std::array<std::uint8_t, 4> kReplayMagic{'G', 'T', '4', 'H'};
+ constexpr std::uint8_t kReplayVersion = 1;
+ constexpr std::size_t kPacketSize = 32;
+ constexpr std::size_t kMetadataSize = 6;
++constexpr std::size_t kClutchMetadataSize = 7;
++constexpr std::uint8_t kClutchReplayVersion = 2;
++constexpr std::uint8_t kHasGate = 8, kHasClutch = 16;
++constexpr std::uint8_t kShiftPedalThreshold = 204;
+ 
+ #ifdef GT4_TARGET_SPEC2
+ constexpr bool kSupportedTarget = false;
+@@ -30,7 +35,8 @@ enum class Rejection {
+   race_state, paused, frozen, race_ended, shift_inhibited, start_held, driver_override,
+   input_vtable, input_state, replay,
+   organization, car_list, car_pointer, scene_changed,
+-  manual_transmission, engine, speed, gear, reverse_speed, reverse_type
++  manual_transmission, engine, speed, gear, reverse_speed, reverse_type,
++  clutch_input, clutch_drivetrain
+ };
+ 
+ const char *description(Rejection reason) {
+@@ -63,12 +69,17 @@ const char *description(Rejection reason) {
+     case Rejection::gear: return "gear-unavailable-for-this-car";
+     case Rejection::reverse_speed: return "reverse-rejected-at-speed";
+     case Rejection::reverse_type: return "reverse-unsupported-for-this-drivetrain";
++    case Rejection::clutch_input: return "clutch-input-unavailable";
++    case Rejection::clutch_drivetrain: return "manual-clutch-drivetrain-unavailable";
+   }
+   return "unknown";
+ }
+ 
+ struct State {
+   bool on = false;
++  bool manual = false;
++  bool clutch_valid = false;
++  std::uint8_t clutch_pedal = 0;
+   bool have_frame = false;
+   bool focused = false;
+   bool input_valid = false;
+@@ -91,12 +102,19 @@ struct State {
+   bool packet_active = false;
+   bool packet_replay = false;
+   int packet_gate = 0;
++  bool packet_has_gate = true;
++  bool packet_manual = false;
++  std::uint8_t packet_pedal = 0;
+   std::uint32_t packet_input = 0;
+   std::uint64_t packet_frame = 0;
+   std::uint64_t packet_generation = 0;
+   std::uint64_t applied_generation = 0;
++  std::uint8_t applied_gear = 0;
++  bool manual_neutral = false;
++  std::uint32_t selection_car = 0;
+   bool prepared = false;
+-  int prepared_gate = 0;
++  std::array<std::uint8_t, kClutchMetadataSize> prepared_metadata{};
++  std::size_t prepared_size = 0;
+   std::uint64_t prepared_frame = 0;
+   std::uint32_t cursor_input = 0;
+   std::uint32_t cursor = 0;
+@@ -137,6 +155,7 @@ void reset_stability() {
+ 
+ void reset_samples() {
+   g.input_valid = false;
++  g.clutch_valid = false;
+   reset_stability();
+ }
+ 
+@@ -148,6 +167,11 @@ void reset_application() {
+   g.applied_generation = 0;
+ }
+ 
++void reset_selection() {
++  g.selection_car = 0;
++  g.manual_neutral = false;
++}
++
+ void report(Rejection reason) {
+   if (!g.logged_rejection || g.last_rejection != reason) {
+     std::fprintf(stderr, "[hshifter] context %s (base=0x%08X display=0x%08X frame=%llu)\n",
+@@ -187,7 +211,7 @@ struct Player {
+   float speed = 0.0f;
+ };
+ 
+-enum class Intent { host, packet };
++enum class Intent { host, clutch, packet };
+ 
+ bool player(const std::uint8_t *ram, std::size_t size, Player &out,
+             Intent intent, bool control_guards = true) {
+@@ -207,7 +231,7 @@ bool player(const std::uint8_t *ram, std::size_t size, Player &out,
+   if (!read(ram, size, std::uint64_t(g.base) + 0xCC8u, mode))
+     return rejected(Rejection::race_state);
+   out.replay = mode >= 2;
+-  if (intent == Intent::host && out.replay) return rejected(Rejection::replay);
++  if (intent != Intent::packet && out.replay) return rejected(Rejection::replay);
+   if (!read(ram, size, std::uint64_t(g.base) + 0xCD8u, pause) || pause != 0)
+     return rejected(Rejection::paused);
+   if (!read(ram, size, std::uint64_t(g.base) + 0xD48u, freeze) || freeze != 0)
+@@ -215,6 +239,7 @@ bool player(const std::uint8_t *ram, std::size_t size, Player &out,
+   // RacePS2Base::raceEnd (0x0033CCF0) sets this flag. The game's
+   // post-race driver must retain control even while the physical input is live.
+   if (!read(ram, size, std::uint64_t(g.base) + 0xD80u, ended) || (control_guards && ended != 0)) {
++    reset_selection();
+     reset_stability();
+     return rejected(Rejection::race_ended);
+   }
+@@ -269,11 +294,13 @@ bool player(const std::uint8_t *ram, std::size_t size, Player &out,
+   std::uint8_t start_held = 0;
+   if (!read(ram, size, std::uint64_t(out.automobile) + 0x5BEu, shift_inhibited) ||
+       (control_guards && shift_inhibited != 0)) {
++    reset_selection();
+     reset_stability();
+     return rejected(Rejection::shift_inhibited);
+   }
+   if (!read(ram, size, std::uint64_t(out.automobile) + 0x5C0u, start_held) ||
+       (control_guards && start_held != 0)) {
++    reset_selection();
+     reset_stability();
+     return rejected(Rejection::start_held);
+   }
+@@ -288,6 +315,7 @@ bool player(const std::uint8_t *ram, std::size_t size, Player &out,
+   if (!read(ram, size, std::uint64_t(out.automobile) + 0x56Au, control_mode) ||
+       !read(ram, size, std::uint64_t(out.automobile) + 0x56Bu, driver_state) ||
+       (control_guards && (control_mode == 1 || driver_state != 0))) {
++    reset_selection();
+     reset_stability();
+     return rejected(Rejection::driver_override);
+   }
+@@ -315,6 +343,7 @@ bool player(const std::uint8_t *ram, std::size_t size, Player &out,
+     g.context_engine = out.engine;
+     reset_stability();
+     reset_application();
++    reset_selection();
+     // A recorded packet is already tied to this freshly validated input owner.
+     // Do not lose its first directive when replay allocates a new Automobile.
+     // Only a new live host selection needs an additional debounce interval.
+@@ -322,11 +351,15 @@ bool player(const std::uint8_t *ram, std::size_t size, Player &out,
+   }
+   g.context_car = out.automobile;
+   g.context_engine = out.engine;
+-  if (intent == Intent::host) {
++  if (intent != Intent::packet) {
+     if (!g.on) return false;
+     if (!g.focused) return rejected(Rejection::unfocused);
+-    if (!g.input_valid) return rejected(Rejection::invalid_input);
+-    if (!g.stable) return rejected(Rejection::unstable_gate);
++    if (intent == Intent::clutch) {
++      if (!g.clutch_valid) return rejected(Rejection::clutch_input);
++    } else {
++      if (!g.input_valid) return rejected(Rejection::invalid_input);
++      if (!g.stable) return rejected(Rejection::unstable_gate);
++    }
+   }
+   return true;
+ }
+@@ -348,29 +381,73 @@ bool target(const Player &car, int gate, int &gear) {
+   return true;
+ }
+ 
+-bool packet_target(const std::uint8_t *ram, std::size_t size,
+-                   std::uint32_t automobile, Player &car, int &desired) {
+-  return g.packet_active && g.packet_frame == g.frame &&
+-         player(ram, size, car, Intent::packet) && car.automobile == automobile &&
++bool packet_owner(const std::uint8_t *ram, std::size_t size,
++                  std::uint32_t automobile, Player &car) {
++  if (!g.packet_active || g.packet_frame != g.frame || !player(ram, size, car, Intent::packet)) return false;
++  // Resolving a changed Engine can reset the latch while keeping Automobile.
++  return g.packet_active && g.packet_frame == g.frame && car.automobile == automobile &&
+          car.input == g.packet_input && car.replay == g.packet_replay &&
+-         (car.replay || g.on) && target(car, g.packet_gate, desired);
++         (car.replay || g.on);
++}
++
++bool manual_dynamics(const std::uint8_t *ram, std::size_t size,
++                     const Player &car, std::uint8_t gear, ClutchDynamics &out) {
++  const std::uint64_t engine = car.engine, automobile = car.automobile;
++  std::uint8_t layout = 0, model = 0, configuration = 0;
++  if (!object(engine, 0x300u, size) ||
++      !read(ram, size, engine + 0x234u, layout) || layout > 1 ||
++      !read(ram, size, engine + 0x246u, model) || model != 0 ||
++      !read(ram, size, engine + 0x30u, configuration) || configuration != 0) return false;
++  // 0x00359510 selects this immutable wheel configuration. The two ordinary
++  // layouts distribute torque to rear axle 1 (FR) or front axle 0 (FF).
++  const std::uint64_t table = 0x00620478u + std::uint64_t(configuration) * 84u;
++  std::uint8_t count = 0;
++  if (!object(table, 84u, size) || !read(ram, size, table + 1u, count) || count != 4) return false;
++  const unsigned driven = layout == 0 ? 1 : 0;
++  unsigned axle_counts[2]{};
++  out.axle_load = 0;
++  for (unsigned index = 0; index < count; ++index) {
++    std::uint8_t axle = 0;
++    float load = 0;
++    if (!read(ram, size, table + 20u + index, axle) || axle > 1 ||
++        !read(ram, size, automobile + 0x1E8u + std::uint64_t(index) * 236u, load) ||
++        !std::isfinite(load)) return false;
++    ++axle_counts[axle];
++    if (axle == driven) out.axle_load += load;
++  }
++  float axle_omega = 0;
++  if (axle_counts[0] != 2 || axle_counts[1] != 2 ||
++      !read(ram, size, automobile + (driven == 0 ? 0x630u : 0x634u), axle_omega) ||
++      !read(ram, size, automobile + 0x600u, out.engine_omega) ||
++      !read(ram, size, engine + 0x274u + std::uint64_t(gear) * 4u, out.ratio) ||
++      !read(ram, size, engine + (driven == 0 ? 0x2F0u : 0x2F4u), out.axle_inertia) ||
++      !read(ram, size, engine + 0x2FCu, out.inverse_engine_inertia) ||
++      !read(ram, size, automobile + 0x5ECu, out.capacity) ||
++      !read(ram, size, automobile + 0x54Cu, out.timestep)) return false;
++  // Match 0x00350E28 after the newly accepted gear, including reverse's sign.
++  out.drive_omega = std::max(0.0f, axle_omega * out.ratio);
++  out.engine_torque = 0;
++  out.engagement = 1;
++  return std::isfinite(axle_omega) && solve_clutch(out).valid;
+ }
+ 
+ }  // namespace
+ 
+-void configure(bool on) {
++void configure(bool on, bool manual_clutch) {
+   g = {};
+ #ifdef GT4_TARGET_SPEC2
+   if (on) std::fprintf(stderr, "[hshifter] unsupported target: this mod requires GT4 NTSC-U v2.00\n");
+ #else
+   g.on = on;
+-  if (on) std::fprintf(stderr, "[hshifter] experimental direct gears enabled; automatic clutch, single-player only\n");
++  g.manual = on && manual_clutch;
++  if (on) std::fprintf(stderr, "[hshifter] experimental direct gears enabled; single-player only\n");
+ #endif
+ }
+ 
+ bool enabled() { return g.on; }
+ 
+-void sample(bool valid, int gate, std::uint64_t frame, bool focused) {
++void sample(bool valid, int gate, std::uint64_t frame, bool focused,
++            bool clutch_valid, double clutch_travel) {
+   if (!kSupportedTarget) return;
+   const bool consecutive_frame = g.have_frame && g.frame != std::numeric_limits<std::uint64_t>::max() &&
+                                  frame == g.frame + 1;
+@@ -378,10 +455,18 @@ void sample(bool valid, int gate, std::uint64_t frame, bool focused) {
+   g.frame = frame;
+   g.have_frame = true;
+   g.focused = focused;
+-  if (!g.on || !valid || !focused || gate < -1 || gate > 6) {
++  if (!g.on || !focused) {
+     reset_samples();
+     return;
+   }
++  g.clutch_valid = g.manual && clutch_valid && std::isfinite(clutch_travel) &&
++                   clutch_travel >= 0.0 && clutch_travel <= 1.0;
++  if (g.clutch_valid) g.clutch_pedal = static_cast<std::uint8_t>(std::lround(clutch_travel * 255.0));
++  if (!valid || gate < -1 || gate > 6) {
++    g.input_valid = false;
++    reset_stability();
++    return;
++  }
+   if (duplicate) return;  // Repeated calls in one VBlank cannot satisfy debounce.
+   g.input_valid = true;
+   if (!consecutive_frame || !g.have_pending || gate != g.pending_gate) {
+@@ -406,13 +491,17 @@ void note_race_update(const std::uint8_t *ram, std::size_t size, std::uint32_t s
+     g.base = 0;
+     reset_samples();
+     reset_application();
++    reset_selection();
+     return;
+   }
+   if (g.base != 0 && (g.base != self || g.base_org != organization ||
+       g.frame < g.base_frame || g.frame - g.base_frame > 1)) {
++    if (g.base != self || g.base_org != organization || g.frame < g.base_frame) {
++      reset_selection();
++      g.have_cursor = false;
++    }
+     reset_stability();
+     reset_application();
+-    g.have_cursor = false;
+   }
+   g.base = self;
+   g.base_org = organization;
+@@ -426,6 +515,7 @@ void note_race_update(const std::uint8_t *ram, std::size_t size, std::uint32_t s
+   if (g.have_mode && g.mode != mode) {
+     reset_samples();
+     reset_application();
++    reset_selection();
+     g.have_cursor = false;
+   }
+   g.have_mode = true;
+@@ -463,22 +553,26 @@ void record_control_packet(std::uint8_t *ram, std::size_t size, std::uint32_t in
+   // recorded as the first directive of a fresh run.
+   if (g.have_cursor && g.cursor_input == input && cursor < g.cursor) {
+     reset_application();
++    reset_selection();
+     reset_stability();
+   }
++  const bool manual = g.manual;
++  if (!player(ram, size, car, manual ? Intent::clutch : Intent::host) || car.input != input) return;
+   int desired = 0;
+-  if (!player(ram, size, car, Intent::host) || car.input != input ||
+-      !target(car, g.gate, desired)) return;
+-  // The first 4/6 bytes contain native conductor/B-Spec commands. Append only
+-  // inside the packet's 16-byte extension. Retain the raw appended tail after
+-  // recording: the native delta codec copies all 32 encoder-state bytes, while
+-  // its decoder updates only count extension bytes and retains its old tail.
++  if (!manual && !target(car, g.gate, desired)) return;
++  const bool has_gate = g.input_valid && g.stable;
++  const std::size_t length = manual ? kClutchMetadataSize : kMetadataSize;
+   const std::uint64_t metadata = packet + 16u + count;
+   std::memcpy(ram + metadata, kReplayMagic.data(), kReplayMagic.size());
+-  write<std::uint8_t>(ram, metadata + 4u, kReplayVersion);
+-  write<std::uint8_t>(ram, metadata + 5u, static_cast<std::uint8_t>(g.gate + 1));
+-  write<std::uint8_t>(ram, packet + 3u, static_cast<std::uint8_t>(count + kMetadataSize));
++  write<std::uint8_t>(ram, metadata + 4u, manual ? kClutchReplayVersion : kReplayVersion);
++  write<std::uint8_t>(ram, metadata + 5u, manual
++      ? static_cast<std::uint8_t>(kHasClutch | (has_gate ? kHasGate | (g.gate + 1) : 0))
++      : static_cast<std::uint8_t>(g.gate + 1));
++  if (manual) write<std::uint8_t>(ram, metadata + 6u, g.clutch_pedal);
++  write<std::uint8_t>(ram, packet + 3u, static_cast<std::uint8_t>(count + length));
+   g.prepared = true;
+-  g.prepared_gate = g.gate;
++  g.prepared_size = length;
++  std::memcpy(g.prepared_metadata.data(), ram + metadata, length);
+   g.prepared_frame = g.frame;
+ }
+ 
+@@ -488,7 +582,8 @@ void consume_control_packet(std::uint8_t *ram, std::size_t size, std::uint32_t i
+   // physics. Their packets cannot invalidate the player's pending directive.
+   if (std::uint64_t(input) != std::uint64_t(g.base) + kBaseInputOffset) return;
+   const bool prepared = g.prepared && g.prepared_frame == g.frame;
+-  const int prepared_gate = g.prepared_gate;
++  const auto prepared_metadata = g.prepared_metadata;
++  const auto prepared_size = g.prepared_size;
+   g.prepared = false;
+   // Absence is an explicit NO_OVERRIDE directive, including another packet in
+   // the same VBlank. Never allow an earlier replay gate to survive validation.
+@@ -503,62 +598,111 @@ void consume_control_packet(std::uint8_t *ram, std::size_t size, std::uint32_t i
+   if (!read(ram, size, std::uint64_t(input) + 0x11Cu, cursor)) return;
+   if (g.have_cursor && g.cursor_input == input && cursor < g.cursor) {
+     reset_application();
++    reset_selection();
+     reset_stability();
+   }
+   g.cursor_input = input;
+   g.cursor = cursor;
+   g.have_cursor = true;
+   const std::uint64_t packet = std::uint64_t(input) + 0x150u;
+-  std::uint8_t count = 0, version = 0, encoded_gate = 0;
+-  if (!object(packet, kPacketSize, size) || !read(ram, size, packet + 3u, count) ||
+-      (count != 4 + kMetadataSize && count != 6 + kMetadataSize)) {
+-    return;
+-  }
+-  const auto native_count = static_cast<std::uint8_t>(count - kMetadataSize);
++  std::uint8_t count = 0, version = 0, flags = 0, pedal = 0;
++  if (!object(packet, kPacketSize, size) || !read(ram, size, packet + 3u, count)) return;
++  const bool manual = count == 4 + kClutchMetadataSize || count == 6 + kClutchMetadataSize;
++  const std::size_t length = manual ? kClutchMetadataSize : kMetadataSize;
++  if (!manual && count != 4 + length && count != 6 + length) return;
++  const auto native_count = static_cast<std::uint8_t>(count - length);
+   const std::uint64_t metadata = packet + 16u + native_count;
+   if (std::memcmp(ram + metadata, kReplayMagic.data(), kReplayMagic.size()) != 0 ||
+-      !read(ram, size, metadata + 4u, version) || version != kReplayVersion ||
+-      !read(ram, size, metadata + 5u, encoded_gate) || encoded_gate > 7) {
+-    return;
+-  }
+-  if (!car.replay && (!g.on || !prepared || int(encoded_gate) - 1 != prepared_gate)) return;
+-  g.packet_active = true;
++      !read(ram, size, metadata + 4u, version) ||
++      version != (manual ? kClutchReplayVersion : kReplayVersion) ||
++      !read(ram, size, metadata + 5u, flags)) return;
++  bool has_gate = true, has_clutch = false;
++  int gate = int(flags) - 1;
++  if (manual) {
++    if ((flags & 0xE0u) != 0 || !read(ram, size, metadata + 6u, pedal)) return;
++    has_gate = (flags & kHasGate) != 0;
++    has_clutch = (flags & kHasClutch) != 0;
++    if ((!has_gate && (flags & 7u) != 0) || (!has_clutch && (has_gate || pedal != 0))) return;
++    gate = int(flags & 7u) - 1;
++  } else if (flags > 7) return;
++  if (!car.replay && (!g.on || !prepared || prepared_size != length ||
++      std::memcmp(prepared_metadata.data(), ram + metadata, length) != 0)) return;
++  if (g.packet_manual != manual) reset_selection();
++  g.packet_manual = manual;
++  g.packet_has_gate = has_gate;
++  g.packet_pedal = pedal;
++  g.packet_active = !manual || has_clutch;
+   g.packet_replay = car.replay;
+-  g.packet_gate = int(encoded_gate) - 1;
++  g.packet_gate = gate;
+   g.packet_input = input;
+   g.packet_frame = g.frame;
++  // Preserve the raw tail: the native delta decoder retains these bytes too.
+   write<std::uint8_t>(ram, packet + 3u, native_count);
+ }
+ 
+ void before_drivetrain(std::uint8_t *ram, std::size_t size, std::uint32_t automobile) {
+   if (!kSupportedTarget) return;
+   Player car;
+-  int desired = 0;
+-  if (!packet_target(ram, size, automobile, car, desired)) return;
+-  report(Rejection::none);
+-  const bool neutral = g.packet_gate == 0;
+-  const bool leaving_neutral = g.last_applied_car == automobile && g.last_was_neutral && !neutral;
++  if (!packet_owner(ram, size, automobile, car)) return;
++  int desired = car.gear;
++  bool neutral = false;
+   const std::uint64_t address = automobile;
+-  if (neutral) {
+-    write<std::uint8_t>(ram, address + 0x626u, 0);
+-    write<float>(ram, address + 0x618u, 0.0f);
+-  } else if (desired != car.gear || leaving_neutral) {
+-    // Reuse the game's automatic shift states; no manual pedal is evaluated.
+-    write<std::uint8_t>(ram, address + 0x626u, desired == 0 || car.gear == 0 ? 2 : 3);
+-    write<float>(ram, address + 0x618u, 1.0f);
++  if (g.packet_manual) {
++    if (g.selection_car != automobile) { g.selection_car = automobile; g.manual_neutral = false; }
++    neutral = g.manual_neutral;
++    if (g.packet_has_gate) {
++      if (g.packet_gate == 0) neutral = true;
++      else {
++        const bool available = g.packet_gate == -1
++            ? car.drivetrain_type != 4 && (car.gear == 0 || std::abs(car.speed) < kReverseSpeedLimit)
++            : g.packet_gate >= 1 && g.packet_gate <= car.gear_count;
++        const int requested = g.packet_gate == -1 ? 0 : g.packet_gate;
++        if (available && ((!neutral && requested == car.gear) || g.packet_pedal >= kShiftPedalThreshold)) {
++          desired = requested;
++          neutral = false;
++        }
++      }
++    }
++    ClutchDynamics dynamics{};
++    if (!manual_dynamics(ram, size, car, static_cast<std::uint8_t>(desired), dynamics)) {
++      rejected(Rejection::clutch_drivetrain);
++      return;
++    }
++    const float engagement = neutral ? 0.0f : 1.0f - float(g.packet_pedal) / 255.0f;
++    // State 2 leaves both inertias free for the friction solver, including the
++    // fully released pedal. It never invokes state 3's automatic throttle blip.
+     write<std::uint8_t>(ram, address + 0x624u, static_cast<std::uint8_t>(desired));
++    write<std::uint8_t>(ram, address + 0x626u, engagement == 0 ? 0 : 2);
++    write<float>(ram, address + 0x618u, engagement);
++    write<float>(ram, address + 0x610u, dynamics.engine_omega);
++    write<float>(ram, address + 0x614u, dynamics.drive_omega);
++    g.manual_neutral = neutral;
++  } else {
++    if (!target(car, g.packet_gate, desired)) return;
++    neutral = g.packet_gate == 0;
++    const bool leaving_neutral = g.last_applied_car == automobile && g.last_was_neutral && !neutral;
++    if (neutral) {
++      write<std::uint8_t>(ram, address + 0x626u, 0);
++      write<float>(ram, address + 0x618u, 0.0f);
++    } else if (desired != car.gear || leaving_neutral) {
++      // Reuse the game's automatic shift states when manual clutch is off.
++      write<std::uint8_t>(ram, address + 0x626u, desired == 0 || car.gear == 0 ? 2 : 3);
++      write<float>(ram, address + 0x618u, 1.0f);
++      write<std::uint8_t>(ram, address + 0x624u, static_cast<std::uint8_t>(desired));
++    }
+   }
++  report(Rejection::none);
+   write<std::uint8_t>(ram, address + 0x566u, 0);
+   write<std::uint8_t>(ram, address + 0x567u, 0);
+   write<std::uint8_t>(ram, address + 0x62Au, 0);
+-  if (desired != car.gear || neutral != (g.last_applied_car == automobile && g.last_was_neutral) ||
+-      leaving_neutral) {
++  if (desired != car.gear || neutral != (g.last_applied_car == automobile && g.last_was_neutral)) {
+     std::fprintf(stderr, "[hshifter] car=0x%08X gear=%u -> %d gate=%s drivetrain-speed=%.3f\n",
+                  automobile, unsigned(car.gear), desired, neutral ? "N" : (g.packet_gate == -1 ? "R" : "forward"),
+                  double(car.speed));
+   }
+   g.last_applied_car = automobile;
+   g.last_was_neutral = neutral;
++  g.applied_gear = static_cast<std::uint8_t>(desired);
+   g.applied_generation = g.packet_generation;
+ }
+ 
+@@ -566,10 +710,44 @@ std::uint64_t writer_target(const std::uint8_t *ram, std::size_t size,
+                             std::uint32_t automobile, std::uint64_t original) {
+   if (!kSupportedTarget) return original;
+   Player car;
+-  int desired = 0;
+-  if (g.applied_generation != g.packet_generation || g.last_applied_car != automobile ||
+-      !packet_target(ram, size, automobile, car, desired)) return original;
+-  return static_cast<std::uint64_t>(desired);
++  if (!packet_owner(ram, size, automobile, car) ||
++      g.applied_generation != g.packet_generation || g.last_applied_car != automobile) return original;
++  return g.applied_gear;
++}
++
++std::uint32_t clutch_torque(const std::uint8_t *ram, std::size_t size,
++                           std::uint32_t automobile, std::uint32_t engine_torque,
++                           std::uint32_t original, std::uint32_t timestep) {
++  if (!kSupportedTarget || !g.packet_manual) return original;
++  Player car;
++  if (!packet_owner(ram, size, automobile, car) || g.applied_generation != g.packet_generation ||
++      g.last_applied_car != automobile || g.manual_neutral || g.packet_pedal == 255) return original;
++  std::uint8_t state = 0;
++  ClutchDynamics dynamics{};
++  if (!read(ram, size, std::uint64_t(automobile) + 0x626u, state) || state != 2 ||
++      !manual_dynamics(ram, size, car, car.gear, dynamics)) return original;
++  const float native_torque = std::bit_cast<float>(original);
++  if (!std::isfinite(native_torque)) return original;
++  dynamics.engine_torque = std::bit_cast<float>(engine_torque);
++  dynamics.timestep = std::bit_cast<float>(timestep);
++  dynamics.engagement = 1.0f - float(g.packet_pedal) / 255.0f;
++  dynamics.capacity = std::max(dynamics.capacity, std::abs(native_torque));
++  const auto solution = solve_clutch(dynamics);
++  return solution.valid ? std::bit_cast<std::uint32_t>(solution.torque) : original;
++}
++
++bool preserve_clutch_slip(const std::uint8_t *ram, std::size_t size,
++                          std::uint32_t automobile, std::uint32_t &omega) {
++  if (!kSupportedTarget || !g.packet_manual) return false;
++  Player car;
++  std::uint8_t state = 0;
++  std::uint32_t bits = 0;
++  if (!packet_owner(ram, size, automobile, car) || g.applied_generation != g.packet_generation ||
++      g.last_applied_car != automobile || g.manual_neutral || g.packet_pedal == 255 ||
++      !read(ram, size, std::uint64_t(automobile) + 0x626u, state) || state != 2 ||
++      !read(ram, size, std::uint64_t(automobile) + 0x600u, bits) || !std::isfinite(std::bit_cast<float>(bits))) return false;
++  omega = bits;
++  return true;
+ }
+ 
+ }  // namespace gt4::hshifter
+diff --git a/native/hshifter.hpp b/native/hshifter.hpp
+index 1ebeebe9..3bfbf94e 100644
+--- a/native/hshifter.hpp
++++ b/native/hshifter.hpp
+@@ -6,16 +6,18 @@
+ 
+ #include <cstddef>
+ #include <cstdint>
++#include "manual_clutch.hpp"
+ 
+ namespace gt4::hshifter {
+ 
+ // The mod is opt-in. Spec II is deliberately unsupported by this address map.
+-void configure(bool enabled);
++void configure(bool enabled, bool manual_clutch = false);
+ bool enabled();
+ 
+ // One host sample per VBlank. Gates: -1 reverse, 0 neutral, 1..6 forward.
+ // A disconnected, ambiguous or unfocused input is invalid, never neutral.
+-void sample(bool valid, int gate, std::uint64_t frame, bool focused);
++void sample(bool valid, int gate, std::uint64_t frame, bool focused,
++            bool clutch_valid = false, double clutch_travel = 0.0);
+ 
+ // AOT entry hooks. Every write requires a current RaceBase::update and a fresh
+ // match between the physical RaceInput and the CarRecord/Automobile owner.
+@@ -41,4 +43,13 @@ void before_drivetrain(std::uint8_t *ram, std::size_t size, std::uint32_t automo
+ std::uint64_t writer_target(const std::uint8_t *ram, std::size_t size,
+                             std::uint32_t automobile, std::uint64_t original);
+ 
++// Manual-clutch AOT sites: replace the signed friction torque before native
++// engine/axle integration, and preserve its independently integrated RPM before
++// the original clamp/display tail. Ineligible calls preserve their arguments.
++std::uint32_t clutch_torque(const std::uint8_t *ram, std::size_t size,
++                           std::uint32_t automobile, std::uint32_t engine_torque,
++                           std::uint32_t original, std::uint32_t timestep);
++bool preserve_clutch_slip(const std::uint8_t *ram, std::size_t size,
++                          std::uint32_t automobile, std::uint32_t &omega);
++
+ }  // namespace gt4::hshifter
+diff --git a/native/hshifter_fixture.cpp b/native/hshifter_fixture.cpp
+index 98d382ed..abf0a50a 100644
+--- a/native/hshifter_fixture.cpp
++++ b/native/hshifter_fixture.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include <algorithm>
+ #include <array>
++#include <bit>
+ #include <cmath>
+ #include <cstdio>
+ #include <cstdlib>
+@@ -134,6 +135,38 @@ struct Game {
+     gt4::hshifter::before_drivetrain(ram.data(), ram.size(), automobile);
+   }
+ 
++  void enable_manual_clutch() {
++    put<std::uint8_t>(engine + 0x30u, 0);
++    put<std::uint8_t>(engine + 0x234u, 0);
++    put<std::uint8_t>(engine + 0x246u, 0);
++    put<std::uint8_t>(0x00620479u, 4);
++    for (unsigned i = 0; i < 4; ++i) put<std::uint8_t>(0x0062048Cu + i, i < 2 ? 0 : 1);
++    for (unsigned gear = 0; gear <= 6; ++gear)
++      put<float>(engine + 0x274u + gear * 4u, gear == 0 ? -3.0f : 15.0f / gear);
++    put<float>(engine + 0x2F0u, 6.0f);
++    put<float>(engine + 0x2F4u, 6.0f);
++    put<float>(engine + 0x2FCu, 3.0f);
++    put<float>(automobile + 0x600u, 300.0f);
++    put<float>(automobile + 0x5ECu, 200.0f);
++    put<float>(automobile + 0x54Cu, 1.0f / 60.0f);
++    gt4::hshifter::configure(true, true);
++  }
++
++  Packet manual_packet(int gate, std::uint64_t frame, unsigned pedal,
++                       bool pedal_valid = true, bool gate_valid = true) {
++    gt4::hshifter::sample(gate_valid, gate, frame, true, pedal_valid, double(pedal) / 255.0);
++    gt4::hshifter::note_race_update(ram.data(), ram.size(), base);
++    control_packet(Packet{});  // The native producer clears all 32 bytes.
++    put<std::uint8_t>(packet + 3u, 6);
++    gt4::hshifter::record_control_packet(ram.data(), ram.size(), input);
++    const auto recorded = control_packet();
++    std::memcpy(ram.data() + input + 0xF4u, recorded.data(), recorded.size());
++    put<std::uint32_t>(input + 0x11Cu, static_cast<std::uint32_t>(frame));
++    gt4::hshifter::consume_control_packet(ram.data(), ram.size(), input);
++    gt4::hshifter::before_drivetrain(ram.data(), ram.size(), automobile);
++    return recorded;
++  }
++
+   std::uint8_t gear() const { return get<std::uint8_t>(automobile + 0x624u); }
+   std::uint8_t clutch() const { return get<std::uint8_t>(automobile + 0x626u); }
+   float engagement() const { return get<float>(automobile + 0x618u); }
+@@ -583,6 +616,186 @@ void packet_context_reuse_and_live_authority() {
+   check(retry.record_packet(5, 13)[3] == 6, "retry requires a fresh first host sample");
+   check(retry.record_packet(5, 14)[3] == 12, "retry resumes after two fresh host samples");
+ }
++
++void manual_clutch_controls() {
++  Game game;
++  game.enable_manual_clutch();
++  const auto first = game.manual_packet(3, 1, 255);
++  check(first[3] == 13 && first[26] == 2 && first[27] == 16 && first[28] == 255,
++        "the first pedal sample records V2 even before the H gate is stable");
++  check(game.gear() == 6 && game.clutch() == 0 && game.engagement() == 0,
++        "a fully depressed pedal immediately disconnects the existing gear");
++  game.manual_packet(3, 2, 203);
++  check(game.gear() == 6 && game.clutch() == 2, "pedal 203 cannot select another gear");
++  check(gt4::hshifter::writer_target(game.ram.data(), game.ram.size(), Game::automobile, 4) == 6,
++        "writer holds the accepted gear when the requested gear lacks clutch travel");
++  game.manual_packet(3, 3, 204);
++  check(game.gear() == 3, "pedal 204 permits direct gear selection");
++  game.manual_packet(3, 4, 0);
++  check(game.clutch() == 2 && game.engagement() == 1,
++        "fully released manual clutch keeps the physical friction solver instead of instant RPM locking");
++  const auto torque = gt4::hshifter::clutch_torque(game.ram.data(), game.ram.size(), Game::automobile,
++      std::bit_cast<std::uint32_t>(100.0f), std::bit_cast<std::uint32_t>(1.0f),
++      std::bit_cast<std::uint32_t>(1.0f / 60.0f));
++  check(std::bit_cast<float>(torque) > 1.0f && std::bit_cast<float>(torque) <= 200.0f,
++        "manual friction uses validated torque capacity rather than the tiny native coasting torque");
++  std::uint32_t omega = 0xDEADBEEFu;
++  check(gt4::hshifter::preserve_clutch_slip(game.ram.data(), game.ram.size(), Game::automobile, omega) &&
++        omega == std::bit_cast<std::uint32_t>(300.0f), "the RPM hook preserves independently integrated engine speed");
++
++  game.manual_packet(0, 5, 0);
++  game.manual_packet(0, 6, 0);
++  check(game.gear() == 3 && game.clutch() == 0, "manual neutral keeps a real relation and disconnects drive");
++  game.manual_packet(3, 7, 0);
++  game.manual_packet(3, 8, 0);
++  check(game.clutch() == 0, "leaving neutral requires clutch even when the retained relation equals the requested gear");
++  game.manual_packet(3, 9, 255);
++  game.manual_packet(3, 10, 128);
++  check(game.clutch() == 2 && std::abs(game.engagement() - 127.0f / 255.0f) < 0.000001f,
++        "releasing the pedal progressively transmits engagement");
++  game.manual_packet(0, 11, 0);
++  game.manual_packet(0, 12, 0);
++  game.manual_packet(6, 13, 0, true, false);
++  check(game.clutch() == 0, "an unstable or unavailable gate cannot erase a previously selected neutral");
++  game.put<std::uint32_t>(Game::base + 0xCD8u, 1);
++  game.manual_packet(3, 14, 0);
++  game.put<std::uint32_t>(Game::base + 0xCD8u, 0);
++  game.manual_packet(3, 15, 0);
++  game.manual_packet(3, 16, 0);
++  check(game.clutch() == 0, "neutral survives pause without an unrequested clutch engagement");
++
++  game.manual_packet(3, 17, 255);
++  game.manual_packet(3, 18, 128);
++  const auto retained_clutch = game.clutch();
++  const auto retained_engagement = game.engagement();
++  const auto invalid = game.manual_packet(3, 19, 0, false);
++  check(invalid[3] == 6 && game.clutch() == retained_clutch && game.engagement() == retained_engagement,
++        "an unavailable pedal records NO_OVERRIDE instead of a released pedal");
++  omega = 0xDEADBEEFu;
++  game.unchanged([&] {
++    check(!gt4::hshifter::preserve_clutch_slip(game.ram.data(), game.ram.size(), Game::automobile, omega) &&
++          omega == 0xDEADBEEFu, "unavailable pedal cannot bypass native RPM logic");
++    check(gt4::hshifter::writer_target(game.ram.data(), game.ram.size(), Game::automobile,
++                                     0x123456789ABCDEF0ull) == 0x123456789ABCDEF0ull,
++          "unavailable pedal preserves the native writer argument");
++  }, "unavailable manual control does not write guest RAM");
++}
++
++void manual_clutch_replay_and_context() {
++  struct Result { std::uint8_t gear, clutch; float engagement; std::uint64_t writer; };
++  const std::array<int, 14> gates{5, 5, 3, 3, 0, 0, 3, 3, 3, -1, -1, 0, 0, 5};
++  const std::array<unsigned, 14> pedals{255, 0, 203, 204, 0, 0, 0, 255, 128, 255, 255, 0, 0, 255};
++  std::vector<Game::Packet> recording;
++  std::vector<Result> expected;
++  Game live;
++  live.enable_manual_clutch();
++  for (std::size_t i = 0; i < gates.size(); ++i) {
++    recording.push_back(live.manual_packet(gates[i], i + 1, pedals[i]));
++    expected.push_back({live.gear(), live.clutch(), live.engagement(),
++      gt4::hshifter::writer_target(live.ram.data(), live.ram.size(), Game::automobile, 9)});
++  }
++  Game playback;
++  playback.enable_manual_clutch();
++  playback.run_mode(2);
++  gt4::hshifter::configure(false);
++  for (std::size_t i = 0; i < gates.size(); ++i) {
++    playback.replay(recording[i], i + 1, true, 6);
++    check(playback.gear() == expected[i].gear && playback.clutch() == expected[i].clutch &&
++          playback.engagement() == expected[i].engagement,
++          "V2 replay reproduces accepted gears and the quantized pedal with both settings off");
++    check(gt4::hshifter::writer_target(playback.ram.data(), playback.ram.size(), Game::automobile, 9) == expected[i].writer,
++          "V2 replay writer uses the accepted gear, including refused shifts");
++  }
++  gt4::hshifter::configure(true, true);
++  playback.put<std::uint8_t>(Game::automobile + 0x624u, 5);
++  playback.put<std::uint8_t>(Game::automobile + 0x626u, 1);
++  playback.replay(marked_packet(3), 20);
++  check(playback.clutch() == 3, "an existing V1 replay retains automatic clutch even when manual mode is configured");
++
++  Game changed;
++  changed.enable_manual_clutch();
++  changed.manual_packet(5, 1, 255);
++  changed.manual_packet(5, 2, 128);
++  const auto replacement = Game::engine + 0x1000u;
++  std::memcpy(changed.ram.data() + replacement, changed.ram.data() + Game::engine, 0x300u);
++  changed.put<std::uint32_t>(Game::automobile + 0x10u, replacement);
++  check(gt4::hshifter::clutch_torque(changed.ram.data(), changed.ram.size(), Game::automobile, 1, 2, 3) == 2,
++        "changing Engine with the same Automobile invalidates the previous friction directive");
++  check(gt4::hshifter::writer_target(changed.ram.data(), changed.ram.size(), Game::automobile, 9) == 9,
++        "changing Engine cannot keep a stale accepted gear writable");
++}
++
++void clutch_solver_dynamics() {
++  for (float ratio : {-14.f, -8.f, -3.f, 3.f, 8.f, 14.f})
++  for (float inverse : {1.f, 3.f, 8.f}) for (float axle : {2.f, 6.f, 30.f})
++  for (float dt : {1.f/120, 1.f/60, 1.f/30})
++  for (float engine : {80.f, 300.f, 700.f}) for (float drive : {0.f, 80.f, 300.f, 700.f})
++  for (float torque : {-100.f, 0.f, 200.f}) for (float load : {-50.f, 0.f, 50.f})
++  for (unsigned pedal : {0u, 1u, 64u, 128u, 203u, 204u, 254u, 255u}) {
++    const gt4::hshifter::ClutchDynamics in{engine, drive, torque, inverse, ratio, axle, load,
++                                         400, dt, 1.f - pedal / 255.f};
++    const auto result = gt4::hshifter::solve_clutch(in);
++    check(result.valid, "finite engine/axle model is accepted");
++    check(std::abs(result.torque) <= in.capacity * in.engagement + 0.0001f, "friction capacity remains bounded");
++    const float next_engine = engine + (torque - result.torque) * inverse * dt;
++    const float next_drive = drive + (result.torque * ratio * ratio + ratio * load) * dt / axle;
++    const double free_slip = double(engine) - drive + dt * (double(torque) * inverse - double(ratio) * load / axle);
++    const float residual = next_engine - next_drive;
++    const float tolerance = 0.002f + std::max(std::abs(next_engine), std::abs(next_drive)) * 0.000002f;
++    check(std::abs(residual) <= std::abs(free_slip) + tolerance, "two reacting inertias do not overshoot free slip");
++    check(residual * free_slip >= -tolerance * std::max(1.0, std::abs(free_slip)), "synchronization preserves slip sign");
++    if (pedal == 255) check(result.torque == 0, "a fully pressed pedal transmits zero torque");
++    if (torque == 0 && load == 0) {
++      const double initial_energy = 0.5 * engine * engine / inverse + 0.5 * axle * drive * drive / (ratio * ratio);
++      const double energy = 0.5 * next_engine * next_engine / inverse + 0.5 * axle * next_drive * next_drive / (ratio * ratio);
++      check(energy <= initial_energy + std::max(0.01, initial_energy * 0.000001), "clutch friction dissipates energy");
++    }
++  }
++  gt4::hshifter::ClutchDynamics invalid{100, 0, 100, 0, 8, 6, 0, 200, 1.f/60, 0.5f};
++  check(!gt4::hshifter::solve_clutch(invalid).valid, "zero engine response is rejected");
++  invalid.inverse_engine_inertia = 3;
++  invalid.axle_inertia = std::numeric_limits<float>::quiet_NaN();
++  check(!gt4::hshifter::solve_clutch(invalid).valid, "NaN axle inertia is rejected");
++}
++
++void manual_clutch_geometry_and_exclusions() {
++  Game front;
++  front.enable_manual_clutch();
++  front.put<std::uint8_t>(Game::engine + 0x234u, 1);
++  front.put<float>(Game::automobile + 0x630u, 120.0f);
++  front.put<float>(Game::automobile + 0x634u, 0.0f);
++  for (unsigned index = 0; index < 4; ++index)
++    front.put<float>(Game::automobile + 0x1E8u + index * 236u, index < 2 ? -100.0f : 150.0f);
++  front.manual_packet(6, 1, 0);
++  check(front.get<float>(Game::automobile + 0x614u) == 300.0f,
++        "FF clutch uses the front axle's angular speed and current ratio");
++  const auto expected = gt4::hshifter::solve_clutch({300, 300, 100, 3, 2.5f, 6, -200, 200, 1.f/60, 1});
++  const auto actual = gt4::hshifter::clutch_torque(front.ram.data(), front.ram.size(), Game::automobile,
++      std::bit_cast<std::uint32_t>(100.0f), std::bit_cast<std::uint32_t>(1.0f),
++      std::bit_cast<std::uint32_t>(1.f/60));
++  check(expected.valid && std::abs(std::bit_cast<float>(actual) - expected.torque) < 0.0001f,
++        "FF friction uses front wheel loads and inertia while excluding rear loads");
++
++  for (unsigned invalid = 0; invalid < 6; ++invalid) {
++    Game game;
++    game.enable_manual_clutch();
++    switch (invalid) {
++      case 0: game.put<std::uint8_t>(Game::engine + 0x234u, 3); break;
++      case 1: game.put<std::uint8_t>(Game::engine + 0x246u, 2); break;
++      case 2: game.put<std::uint8_t>(0x00620479u, 3); break;
++      case 3: game.put<float>(Game::engine + 0x2F4u, 0); break;
++      case 4: game.put<float>(Game::automobile + 0x54Cu, std::numeric_limits<float>::quiet_NaN()); break;
++      case 5: game.put<std::uint8_t>(Game::engine + 0x30u, 1); break;
++    }
++    game.manual_packet(3, 1, 255);
++    game.manual_packet(3, 2, 255);
++    check(game.gear() == 6 && game.clutch() == 1 && game.engagement() == 1,
++          "unsupported or invalid clutch geometry cannot partly change gear or clutch");
++    check(gt4::hshifter::writer_target(game.ram.data(), game.ram.size(), Game::automobile,
++                                     0x123456789ABCDEF0ull) == 0x123456789ABCDEF0ull,
++          "unsupported clutch geometry preserves the full original writer argument");
++  }
++}
+ #endif
+ 
+ }  // namespace
+@@ -604,6 +817,14 @@ int main() {
+                                      0x123456789ABCDEF0ull) == 0x123456789ABCDEF0ull,
+           "Spec II ignores even apparently valid replay metadata");
+   }, "Spec II metadata decoder stays fully inactive");
++  gt4::hshifter::configure(true, true);
++  std::uint32_t omega = 0xDEADBEEFu;
++  game.unchanged([&] {
++    check(gt4::hshifter::clutch_torque(game.ram.data(), game.ram.size(), Game::automobile, 1, 2, 3) == 2,
++          "Spec II torque hook preserves its original bits");
++    check(!gt4::hshifter::preserve_clutch_slip(game.ram.data(), game.ram.size(), Game::automobile, omega) &&
++          omega == 0xDEADBEEFu, "Spec II RPM hook preserves CPU output bits");
++  }, "Spec II manual clutch remains inactive");
+ #else
+   direct_gears_and_writer();
+   disabled_identity();
+@@ -619,6 +840,10 @@ int main() {
+   replay_identity_and_malformed_packets();
+   replay_transition_and_original_guards();
+   packet_context_reuse_and_live_authority();
++  manual_clutch_controls();
++  manual_clutch_replay_and_context();
++  clutch_solver_dynamics();
++  manual_clutch_geometry_and_exclusions();
+ #endif
+   std::printf("hshifter fixture: %u checks passed\n", checks);
+ }
+diff --git a/native/linux/sdl_window.cpp b/native/linux/sdl_window.cpp
+index 670b00d6..21d9999f 100644
+--- a/native/linux/sdl_window.cpp
++++ b/native/linux/sdl_window.cpp
+@@ -430,8 +430,11 @@ void on_vblank() {
+   }
+   // The AOT drivetrain hooks consume one stable host gate, never button pulses.
+   const auto gate = g_wheel ? g_wheel->shifter_reading() : gt4::wheel::ShifterReading{};
++  const auto clutch = g_wheel ? g_wheel->clutch_reading() : gt4::wheel::ClutchReading{};
++  const bool physical_input = !g_player && ps2::g_options.presses.empty();
+   gt4::hshifter::sample(!g_player && ps2::g_options.presses.empty() && gate.valid(),
+-                        gate.gear, g_vblank, SDL_GetKeyboardFocus() == g_window);
++                        gate.gear, g_vblank, SDL_GetKeyboardFocus() == g_window,
++                        physical_input && clutch.valid, clutch.travel);
+   update_rumble();
+   if (g_audio) {
+     // Paced mode: rate control and moving ring data to the device, without waiting.
+@@ -517,7 +520,8 @@ bool open_window(bool fullscreen) {
+   const gt4::wheel::WheelFileResult wheel_file = gt4::wheel::load_wheel_from_environment();
+   g_wheel_config = wheel_file.config;
+ #ifdef GT4_HSHIFTER_HOOKS
+-  gt4::hshifter::configure(g_wheel_config.enabled && g_wheel_config.shifter.enabled);
++  gt4::hshifter::configure(g_wheel_config.enabled && g_wheel_config.shifter.enabled,
++                          g_wheel_config.shifter.manual_clutch);
+ #else
+   // A baseline executable understands the config but cannot apply direct gears.
+   if (g_wheel_config.shifter.enabled)
+diff --git a/native/manual_clutch.hpp b/native/manual_clutch.hpp
+new file mode 100644
+index 00000000..2c771797
+--- /dev/null
++++ b/native/manual_clutch.hpp
+@@ -0,0 +1,40 @@
++#pragma once
++
++#include <algorithm>
++#include <cmath>
++
++namespace gt4::hshifter {
++
++// Opt-in friction model for the verified two-axle FR/FF drivetrain. Both
++// inertias and the native tyre load participate in the same simulation step.
++struct ClutchDynamics {
++  float engine_omega, drive_omega, engine_torque, inverse_engine_inertia;
++  float ratio, axle_inertia, axle_load, capacity, timestep, engagement;
++};
++
++struct ClutchSolution {
++  bool valid = false;
++  float torque = 0;
++};
++
++inline ClutchSolution solve_clutch(const ClutchDynamics &in) {
++  for (const float value : {in.engine_omega, in.drive_omega, in.engine_torque,
++      in.inverse_engine_inertia, in.ratio, in.axle_inertia, in.axle_load,
++      in.capacity, in.timestep, in.engagement})
++    if (!std::isfinite(value)) return {};
++  if (in.inverse_engine_inertia <= 0 || in.axle_inertia <= 0 || in.capacity < 0 ||
++      in.timestep <= 0 || in.timestep > 0.1f || std::abs(in.ratio) < 1.0e-6f ||
++      in.engagement < 0 || in.engagement > 1) return {};
++
++  const double response = double(in.inverse_engine_inertia) +
++                          double(in.ratio) * in.ratio / in.axle_inertia;
++  const double free_slip = double(in.engine_omega) - in.drive_omega + in.timestep *
++      (double(in.engine_torque) * in.inverse_engine_inertia -
++       double(in.ratio) * in.axle_load / in.axle_inertia);
++  const double capacity = double(in.capacity) * in.engagement;
++  const double torque = std::clamp(free_slip / (in.timestep * response), -capacity, capacity);
++  if (!std::isfinite(torque)) return {};
++  return {true, static_cast<float>(torque)};
++}
++
++}  // namespace gt4::hshifter
+diff --git a/native/wheel.cpp b/native/wheel.cpp
+index 50104cc4..5d4ddb55 100644
+--- a/native/wheel.cpp
++++ b/native/wheel.cpp
+@@ -639,6 +639,8 @@ WheelConfig parse_wheel_config(std::string_view text, const std::string &source_
+         } else if (current_section == "shifter") {
+           if (key == "enabled") {
+             config.shifter.enabled = parse_bool_token(value, source_name, line_no);
++          } else if (key == "manual_clutch") {
++            config.shifter.manual_clutch = parse_bool_token(value, source_name, line_no);
+           } else {
+             const auto slot = std::find_if(shifter_slots.begin(), shifter_slots.end(),
+                                            [key](const char *name) { return key == name; });
+@@ -687,6 +689,8 @@ WheelConfig parse_wheel_config(std::string_view text, const std::string &source_
+       if (std::find(button.begin(), button.end(), source) != button.end())
+         fail(source_name, 1, "a shifter source also presses a wheel button");
+   }
++  if (config.shifter.manual_clutch && (!config.shifter.enabled || config.clutch.source.kind != SourceKind::axis))
++    fail(source_name, 1, "manual clutch requires an enabled H-shifter and an analog clutch axis");
+   return config;
+ }
+ 
+@@ -730,6 +734,7 @@ std::string serialize_wheel_config(const WheelConfig &config) {
+ 
+   out << "[shifter]\n";
+   out << "enabled = " << (config.shifter.enabled ? "true" : "false") << "\n";
++  out << "manual_clutch = " << (config.shifter.manual_clutch ? "true" : "false") << "\n";
+   for (std::size_t i = 0; i < shifter_slots.size(); ++i)
+     out << shifter_slots[i] << " = \"" << format_source_ref(config.shifter.bindings[i]) << "\"\n";
+   out << "\n";
+@@ -836,19 +841,24 @@ double normalize_pedal_axis(PedalAxisMode mode, std::int16_t raw) {
+   return 0.0;
+ }
+ 
++double calibrated_pedal_travel(const PedalConfig &config, std::int16_t raw_axis) {
++  const double travel = normalize_pedal_axis(config.mode, raw_axis);
++  const double dz = std::clamp(config.deadzone, 0.0, 0.45);
++  const double sat = std::clamp(config.saturation, std::min(1.0, dz + 0.05), 1.0);
++  if (travel <= dz)
++    return 0.0;
++  const double normalized = std::clamp((travel - dz) / (sat - dz), 0.0, 1.0);
++  return std::clamp(apply_curve(config.curve, normalized), 0.0, 1.0);
++}
++
+ std::uint8_t read_pedal(const PedalConfig &config, std::int16_t raw_axis, bool digital_pressed) {
+   if (config.source.empty())
+     return 0;
+   if (config.source.kind != SourceKind::axis)
+     return digital_pressed ? 255 : 0;
+-
+-  const double travel = normalize_pedal_axis(config.mode, raw_axis);
+-  const double dz = std::clamp(config.deadzone, 0.0, 0.45);
+-  const double sat = std::clamp(config.saturation, std::min(1.0, dz + 0.05), 1.0);
+-  if (travel <= dz)
++  const double curved = calibrated_pedal_travel(config, raw_axis);
++  if (curved <= 0.0)
+     return 0;
+-  const double normalized = std::clamp((travel - dz) / (sat - dz), 0.0, 1.0);
+-  const double curved = std::clamp(apply_curve(config.curve, normalized), 0.0, 1.0);
+   const int byte_val = static_cast<int>(std::lround(curved * 255.0));
+   return static_cast<std::uint8_t>(std::clamp(std::max(1, byte_val), 1, 255));
+ }
+@@ -962,6 +972,14 @@ ShifterReading evaluate_shifter_input(const WheelConfig &config, const std::vect
+   return count ? ShifterReading{ShifterStatus::gear, selected} : ShifterReading{ShifterStatus::neutral, 0};
+ }
+ 
++ClutchReading evaluate_clutch_input(const WheelConfig &config, const std::vector<DeviceReading> &devices, int primary) {
++  if (!config.enabled || primary < 0 || static_cast<std::size_t>(primary) >= devices.size() ||
++      config.clutch.source.kind != SourceKind::axis) return {};
++  const auto *device = resolve_device(config.clutch.source, devices, primary);
++  if (!device || config.clutch.source.index >= device->axes.size()) return {};
++  return {true, calibrated_pedal_travel(config.clutch, device->axes[config.clutch.source.index])};
++}
++
+ gt4::usb::DfpInput map_dfp_input(const WheelConfig &config, const std::vector<DeviceReading> &devices, int primary,
+                                  int game_range_degrees) {
+   gt4::usb::DfpInput input; // neutral: centred, nothing pressed
+@@ -1353,6 +1371,7 @@ std::uint32_t WheelInput::primary_instance_id() const {
+ 
+ void WheelInput::prepare(bool focused) {
+   shifter_reading_ = {};
++  clutch_reading_ = {};
+   owned_device_ids_.clear();
+   if (!config_.enabled || !sdl_initialized_)
+     return;
+@@ -1382,6 +1401,7 @@ void WheelInput::prepare(bool focused) {
+   }
+   const int selected = select_primary_device(config_, readings);
+   shifter_reading_ = focused ? evaluate_shifter_input(config_, readings, selected) : ShifterReading{};
++  clutch_reading_ = focused ? evaluate_clutch_input(config_, readings, selected) : ClutchReading{};
+   const std::uint32_t selected_id = selected < 0 ? 0 : readings[static_cast<std::size_t>(selected)].instance_id;
+   SDL_Joystick *resolved = nullptr;
+   for (const auto &device : devices_)
+@@ -1404,6 +1424,7 @@ void WheelInput::prepare(bool focused) {
+ 
+ void WheelInput::stop() {
+   shifter_reading_ = {};
++  clutch_reading_ = {};
+   if (config_.enabled)
+     gt4::usb::DfpBridge::shared().set_input({});
+   haptics_.set_active(false);
+diff --git a/native/wheel.hpp b/native/wheel.hpp
+index 54ecdc5f..5afc01f6 100644
+--- a/native/wheel.hpp
++++ b/native/wheel.hpp
+@@ -116,6 +116,7 @@ inline constexpr std::array<const char *, 7> shifter_slots{{"gear_1", "gear_2",
+ 
+ struct ShifterConfig {
+   bool enabled = false;
++  bool manual_clutch = false;
+   std::array<SourceRef, shifter_slots.size()> bindings{};
+ };
+ 
+@@ -126,6 +127,11 @@ struct ShifterReading {
+   bool valid() const { return status == ShifterStatus::neutral || status == ShifterStatus::gear; }
+ };
+ 
++struct ClutchReading {
++  bool valid = false;
++  double travel = 0.0; // 0.0 released, 1.0 fully pressed; invalid is not released
++};
++
+ struct WheelConfig {
+   int version = 1;
+   bool enabled = false;
+@@ -136,7 +142,7 @@ struct WheelConfig {
+   PedalConfig throttle{};
+   PedalConfig brake{};
+   PedalConfig handbrake{}; // presses the DFP's Circle past half travel
+-  PedalConfig clutch{};    // the DFP has no clutch: parsed for the launcher's live view, never sent to the game
++  PedalConfig clutch{};    // the DFP has no clutch; the opt-in H mod reads this pedal through a separate host path
+   FfbConfig ffb{};
+   ShifterConfig shifter{};
+   std::array<std::vector<SourceRef>, button_slot_count> buttons{};
+@@ -181,6 +187,7 @@ WheelFileResult load_wheel_from_environment();
+ 
+ // Pure pedal reader: raw signed 16-bit axis (-32768..32767) or button state to normalized 0.0..1.0 and the byte 0..255.
+ double normalize_pedal_axis(PedalAxisMode mode, std::int16_t raw);
++double calibrated_pedal_travel(const PedalConfig &config, std::int16_t raw_axis);
+ std::uint8_t read_pedal(const PedalConfig &config, std::int16_t raw_axis, bool digital_pressed = false);
+ 
+ // VID:PID from an SDL GUID string (bytes 4-5 and 8-9, little-endian). False for other GUID layouts.
+@@ -206,6 +213,7 @@ gt4::usb::DfpInput map_dfp_input(const WheelConfig &config, const std::vector<De
+ 
+ // Invalid or incomplete input never becomes neutral. No debounce here: the game mod owns its tick policy.
+ ShifterReading evaluate_shifter_input(const WheelConfig &config, const std::vector<DeviceReading> &devices, int primary);
++ClutchReading evaluate_clutch_input(const WheelConfig &config, const std::vector<DeviceReading> &devices, int primary);
+ 
+ // Runtime: SDL3 joysticks, the virtual DFP's input at every VBlank, and the game's forces on the wheel.
+ class WheelInput {
+@@ -227,6 +235,7 @@ public:
+   std::uint32_t primary_instance_id() const;
+ 
+   const ShifterReading &shifter_reading() const { return shifter_reading_; }
++  const ClutchReading &clutch_reading() const { return clutch_reading_; }
+   bool enabled() const { return config_.enabled; }
+   bool has_active_wheel() const { return primary_joystick_ != nullptr; }
+   const WheelConfig &config() const { return config_; }
+@@ -254,6 +263,7 @@ private:
+ 
+   WheelConfig config_;
+   ShifterReading shifter_reading_{};
++  ClutchReading clutch_reading_{};
+   std::vector<std::uint32_t> owned_device_ids_;
+   bool sdl_initialized_ = false;
+   bool haptic_initialized_ = false;
+diff --git a/native/wheel_fixture.cpp b/native/wheel_fixture.cpp
+index feea53fd..e04eb395 100644
+--- a/native/wheel_fixture.cpp
++++ b/native/wheel_fixture.cpp
+@@ -210,6 +210,59 @@ void test_pedal_modes() {
+   require(read_pedal(p, 0) < 80, "quadratic curve lowers half travel");
+ }
+ 
++void test_manual_clutch_input() {
++  WheelConfig config = default_wheel_config();
++  config.enabled = true;
++  config.clutch.source = parse_source_ref("axis:1", "clutch", 1);
++  config.clutch.deadzone = 0.05;
++  config.clutch.saturation = 0.95;
++  DeviceReading device;
++  device.guid = "0300000000000000000000000000beef";
++  device.axes = {0, 32767};
++  std::vector<DeviceReading> devices{device};
++  auto reading = evaluate_clutch_input(config, devices, 0);
++  require(reading.valid && reading.travel == 0.0, "a released analog clutch is valid, not unavailable");
++  devices[0].axes[1] = -32768;
++  reading = evaluate_clutch_input(config, devices, 0);
++  require(reading.valid && reading.travel == 1.0, "an inverted clutch reaches full travel");
++  devices[0].axes[1] = 0;
++  reading = evaluate_clutch_input(config, devices, 0);
++  require(reading.valid && reading.travel > 0.49 && reading.travel < 0.51, "clutch travel remains continuous");
++  config.clutch.curve = Curve::quadratic;
++  require(evaluate_clutch_input(config, devices, 0).travel < 0.26, "clutch reuses the existing pedal curve");
++  require(!evaluate_clutch_input(config, {}, -1).valid, "a disconnected clutch never means released");
++  config.clutch.source.index = 2;
++  require(!evaluate_clutch_input(config, devices, 0).valid, "an absent clutch axis is invalid");
++  config.clutch.source = parse_source_ref("btn:1", "clutch", 1);
++  require(!evaluate_clutch_input(config, devices, 0).valid, "a digital source cannot provide a manual clutch");
++  config.clutch.source = parse_source_ref("dev:" + device.guid + ":axis:1", "clutch", 1);
++  require(evaluate_clutch_input(config, devices, 0).valid, "a unique auxiliary clutch axis is valid");
++  devices.push_back(device);
++  require(!evaluate_clutch_input(config, devices, 0).valid, "an ambiguous clutch GUID is invalid");
++  devices.pop_back();
++  config.enabled = false;
++  require(!evaluate_clutch_input(config, devices, 0).valid, "a disabled wheel has no manual clutch reading");
++
++  config = default_wheel_config();
++  require(!parse_wheel_config("[wheel]\nversion = 1\n", "old-wheel").shifter.manual_clutch,
++          "an old wheel file leaves manual clutch disabled");
++  config.shifter.manual_clutch = true;
++  bool refused = false;
++  try { parse_wheel_config(serialize_wheel_config(config), "clutch-without-H"); }
++  catch (const ConfigError &) { refused = true; }
++  require(refused, "manual clutch requires H shifting");
++  config.shifter.enabled = true;
++  for (std::size_t i = 0; i < shifter_slots.size(); ++i)
++    config.shifter.bindings[i] = parse_source_ref("btn:" + std::to_string(12 + i), "clutch", 1);
++  auto roundtrip = parse_wheel_config(serialize_wheel_config(config), "manual-clutch-roundtrip");
++  require(roundtrip.shifter.manual_clutch, "manual clutch persists with a complete H mapping and analog pedal");
++  config.clutch.source = parse_source_ref("btn:24", "clutch", 1);
++  refused = false;
++  try { parse_wheel_config(serialize_wheel_config(config), "digital-clutch"); }
++  catch (const ConfigError &) { refused = true; }
++  require(refused, "manual clutch rejects a digital pedal mapping");
++}
++
+ void test_identity() {
+   require(!is_candidate_wheel_device(false, false, "Logitech F310", "030000006d0400001dc2000000000000"),
+           "a Logitech gamepad VID:PID is not a wheel");
+@@ -657,12 +710,14 @@ void test_wheel_input_on_virtual_wheel() {
+     require(bridge.enabled(), "an enabled wheel plugs the virtual DFP in");
+     input.prepare(true);
+     require(input.has_active_wheel() && input.primary_instance_id() == wheel.id, "the virtual wheel is the primary");
++    require(input.clutch_reading().valid && input.clutch_reading().travel == 0.0, "the SDL snapshot includes a released clutch");
+     require(haptic_device != nullptr, "the wheel's haptics were opened from its joystick");
+     const auto &owned = input.owned_device_ids();
+     require(std::find(owned.begin(), owned.end(), wheel.id) != owned.end(), "the gamepad path never reads the wheel");
+ 
+     SDL_SetJoystickVirtualAxis(wheel.joystick, 0, 32767);
+     SDL_SetJoystickVirtualAxis(wheel.joystick, 1, -32768);
++    SDL_SetJoystickVirtualAxis(wheel.joystick, 3, 0);
+     SDL_SetJoystickVirtualButton(wheel.joystick, 4, true);
+     SDL_SetJoystickVirtualHat(wheel.joystick, 0, SDL_HAT_UP);
+     input.prepare(true);
+@@ -671,6 +726,8 @@ void test_wheel_input_on_virtual_wheel() {
+     require(seen.throttle == 255, "the DFP sees the throttle");
+     require(seen.buttons == (1u << 4), "the right paddle is the DFP's R1");
+     require(seen.hat == 0, "the hat reaches the DFP");
++    require(input.clutch_reading().valid && input.clutch_reading().travel > 0.49 && input.clutch_reading().travel < 0.51,
++            "the same SDL snapshot carries continuous clutch travel");
+ 
+     // The game's force command reaches the wheel through the bridge's listener.
+     gt4::usb::DfpForces forces = racing_force(0.5);
+@@ -687,8 +744,10 @@ void test_wheel_input_on_virtual_wheel() {
+ 
+     // Focus loss: neutral input; the forces stop once however often VBlank and the window call it.
+     input.prepare(false);
++    require(!input.clutch_reading().valid, "focus loss invalidates the clutch instead of releasing it");
+     input.prepare(false);
+     input.stop();
++    require(!input.clutch_reading().valid, "stop invalidates the clutch snapshot");
+     input.wait_haptics_idle();
+     seen = bridge.input();
+     require(seen.steering == 0x1FFF && seen.buttons == 0 && seen.throttle == 0, "no focus: neutral DFP input");
+@@ -699,6 +758,7 @@ void test_wheel_input_on_virtual_wheel() {
+     input.prepare(true);
+     input.wait_haptics_idle();
+     require(bridge.input().steering == 0x3FFF, "focus regained: input again");
++    require(input.clutch_reading().valid, "focus regained restores the clutch snapshot");
+ 
+     // Unplugging the wheel releases the haptic handle before its joystick closes.
+     wheel.detach();
+@@ -708,6 +768,7 @@ void test_wheel_input_on_virtual_wheel() {
+       require(log.releases == 1, "unplugged wheel: haptics released");
+     }
+     require(!input.has_active_wheel() && input.owned_device_ids().empty(), "unplugged wheel owns nothing");
++    require(!input.clutch_reading().valid, "unplugging the wheel invalidates its clutch");
+   }
+   bridge.set_force_listener({});
+   bridge.set_enabled(false);
+@@ -738,6 +799,7 @@ int main() {
+     test_hshifter_input();
+     test_refused_file_runs_without_wheel();
+     test_pedal_modes();
++    test_manual_clutch_input();
+     test_identity();
+     test_dfp_input();
+     test_effect_plan();
+diff --git a/scripts/hshifter_units.py b/scripts/hshifter_units.py
+index 05b7cad7..5f1d1cf4 100644
+--- a/scripts/hshifter_units.py
++++ b/scripts/hshifter_units.py
+@@ -14,11 +14,20 @@ MANIFEST = ROOT / "docs/inputs/slice408-pcsx2.json"
+ HEADER = b'#include "hshifter.hpp"\n'
+ SITES = {
+     "unit_0094.cpp": {
++        b"L_00351AC0:\n": (
++            b"    if (::gt4::hshifter::preserve_clutch_slip(g_ram, kRamSize, c.r[19].w[0], c.f[3])) {\n"
++            b"        c.r[4].d[0] = 2;\n"
++            b"        goto L_00351D38;\n"
++            b"    }\n"
++        ),
+         b"L_003535CC:\n": b"    ::gt4::hshifter::before_drivetrain(g_ram, kRamSize, c.r[16].w[0]);\n",
+     },
+     "unit_009A.cpp": {
+         b"L_0036BEB8:\n": b"    c.r[5].d[0] = ::gt4::hshifter::writer_target(g_ram, kRamSize, c.r[4].w[0], c.r[5].d[0]);\n",
+     },
++    "unit_009B.cpp": {
++        b"L_0036DAE4:\n": b"    c.f[23] = ::gt4::hshifter::clutch_torque(g_ram, kRamSize, c.r[21].w[0], c.f[21], c.f[23], c.f[24]);\n",
++    },
+     "unit_00A2.cpp": {
+         b"L_00389638:\n": b"    ::gt4::hshifter::note_race_update(g_ram, kRamSize, c.r[4].w[0]);\n",
+     },
+@@ -102,7 +111,7 @@ def prepare(source, output, manifest=MANIFEST):
+         (output / name).write_bytes(transform(name, (source / name).read_bytes()))
+     receipt = verify(source, output, manifest)
+     receipt["schema_version"] = 1
+-    receipt["profile"] = "tunning-direct-gears-v1-v200"
++    receipt["profile"] = "tunning-manual-clutch-v1-v200"
+     receipt_path.write_text(json.dumps(receipt, indent=2) + "\n")
+     return receipt
+ 
+diff --git a/tests/python/test_hshifter_units.py b/tests/python/test_hshifter_units.py
+index 44b960ea..90e58835 100644
+--- a/tests/python/test_hshifter_units.py
++++ b/tests/python/test_hshifter_units.py
+@@ -26,7 +26,7 @@ class HShifterUnitsTests(unittest.TestCase):
+             units.inventory_digest(units.inventory(self.source))}}))
+         self.output = self.root / "derived"
+ 
+-    def test_round_trip_preserves_input_and_changes_only_four_hook_units(self):
++    def test_round_trip_preserves_input_and_changes_only_five_hook_units(self):
+         original = {p.name: p.read_bytes() for p in self.source.iterdir()}
+         receipt = units.prepare(self.source, self.output, self.manifest)
+         self.assertEqual(receipt["hook_units"], sorted(units.SITES))
+@@ -47,6 +47,15 @@ class HShifterUnitsTests(unittest.TestCase):
+         self.assertIn(b"record_control_packet", sites[b"L_00426DE0:\n"])
+         self.assertIn(b"consume_control_packet", sites[b"L_00426DFC:\n"])
+ 
++    def test_clutch_hooks_preserve_native_signed_integration_and_rpm_tail(self):
++        torque = units.SITES["unit_009B.cpp"][b"L_0036DAE4:\n"]
++        self.assertIn(b"c.f[23] =", torque)
++        self.assertIn(b"clutch_torque", torque)
++        rpm = units.SITES["unit_0094.cpp"][b"L_00351AC0:\n"]
++        self.assertIn(b"preserve_clutch_slip", rpm)
++        self.assertIn(b"c.f[3]", rpm)
++        self.assertIn(b"goto L_00351D38", rpm)
++
+     def test_tampered_output_is_rejected(self):
+         units.prepare(self.source, self.output, self.manifest)
+         with (self.output / "unit_0094.cpp").open("ab") as stream:

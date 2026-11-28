@@ -3,6 +3,12 @@
 El AppImage abre el launcher original de GT4Recomp. El parche de integración agrega la preparación del programa local
 al flujo existente de selección/verificación de ISO, antes de la comprobación gráfica. No se entrega otro asistente.
 
+La identidad de esta versión de prueba es **1.3.0-T0.2**, donde T0.2 identifica Tuning 0.2. Su portada muestra
+las novedades en inglés y los créditos «Made by Moesuito · Modified by Guzz», sin botón de donaciones.
+Cargo y Tauri conservan la base numérica 1.3.0 para la compatibilidad interna upstream. La portada, About y los
+paquetes usan la identidad Tuning completa. `VERSION` determina el nombre del paquete; el empaquetador comprueba
+que el launcher compilado contiene esa misma identidad antes de generar los archivos.
+
 ## Flujo del usuario
 
 1. Permitir la ejecución del AppImage desde el gestor de archivos y abrirlo.

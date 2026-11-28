@@ -1,0 +1,227 @@
+diff --git a/native/hshifter.cpp b/native/hshifter.cpp
+index cc911191..cf933f87 100644
+--- a/native/hshifter.cpp
++++ b/native/hshifter.cpp
+@@ -19,7 +19,9 @@ constexpr std::uint8_t kReplayVersion = 1;
+ constexpr std::size_t kPacketSize = 32;
+ constexpr std::size_t kMetadataSize = 6;
+ constexpr std::size_t kClutchMetadataSize = 7;
+-constexpr std::uint8_t kClutchReplayVersion = 2;
++constexpr std::uint8_t kLegacyClutchReplayVersion = 2;
++constexpr std::uint8_t kClutchReplayVersion = 3;
++constexpr float kClutchCapacityMargin = 2.0f;
+ constexpr std::uint8_t kHasGate = 8, kHasClutch = 16;
+ constexpr std::uint8_t kShiftPedalThreshold = 204;
+ 
+@@ -104,6 +106,7 @@ struct State {
+   int packet_gate = 0;
+   bool packet_has_gate = true;
+   bool packet_manual = false;
++  std::uint8_t packet_version = 0;
+   std::uint8_t packet_pedal = 0;
+   std::uint32_t packet_input = 0;
+   std::uint64_t packet_frame = 0;
+@@ -390,6 +393,34 @@ bool packet_owner(const std::uint8_t *ram, std::size_t size,
+          (car.replay || g.on);
+ }
+ 
++bool nominal_clutch_capacity(const std::uint8_t *ram, std::size_t size,
++                             std::uint32_t engine, float &capacity) {
++  // 0x0034E9A0 interpolates the full-throttle curve at Engine+0x134.
++  // Its peak supplies a capacity floor independent of pedal/RPM changes.
++  std::int16_t count = 0;
++  std::uint32_t x = 0, y = 0;
++  const std::uint64_t descriptor = std::uint64_t(engine) + 0x134u;
++  if (!read(ram, size, descriptor, count) || count <= 0 || count > 1024 ||
++      !read(ram, size, descriptor + 4u, x) || !read(ram, size, descriptor + 8u, y) ||
++      !object(x, std::size_t(count) * 4u, size) ||
++      !object(y, std::size_t(count) * 4u, size)) return false;
++  float previous = -1, peak = 0;
++  for (unsigned i = 0; i < static_cast<unsigned>(count); ++i) {
++    float omega = 0, torque = 0;
++    if (!read(ram, size, std::uint64_t(x) + i * 4u, omega) ||
++        !read(ram, size, std::uint64_t(y) + i * 4u, torque) ||
++        !std::isfinite(omega) || !std::isfinite(torque) || omega < 0 || omega <= previous) return false;
++    previous = omega;
++    peak = std::max(peak, torque);
++  }
++  // This is a mod calibration, not a factory clutch specification. A capacity
++  // barely above current engine torque leaves a released clutch slipping.
++  const float nominal = peak * kClutchCapacityMargin;
++  if (peak <= 0 || !std::isfinite(nominal)) return false;
++  capacity = nominal;
++  return true;
++}
++
+ bool manual_dynamics(const std::uint8_t *ram, std::size_t size,
+                      const Player &car, std::uint8_t gear, ClutchDynamics &out) {
+   const std::uint64_t engine = car.engine, automobile = car.automobile;
+@@ -614,7 +645,8 @@ void consume_control_packet(std::uint8_t *ram, std::size_t size, std::uint32_t i
+   const std::uint64_t metadata = packet + 16u + native_count;
+   if (std::memcmp(ram + metadata, kReplayMagic.data(), kReplayMagic.size()) != 0 ||
+       !read(ram, size, metadata + 4u, version) ||
+-      version != (manual ? kClutchReplayVersion : kReplayVersion) ||
++      (manual ? version != kLegacyClutchReplayVersion && version != kClutchReplayVersion
++              : version != kReplayVersion) ||
+       !read(ram, size, metadata + 5u, flags)) return;
+   bool has_gate = true, has_clutch = false;
+   int gate = int(flags) - 1;
+@@ -629,6 +661,7 @@ void consume_control_packet(std::uint8_t *ram, std::size_t size, std::uint32_t i
+       std::memcmp(prepared_metadata.data(), ram + metadata, length) != 0)) return;
+   if (g.packet_manual != manual) reset_selection();
+   g.packet_manual = manual;
++  g.packet_version = version;
+   g.packet_has_gate = has_gate;
+   g.packet_pedal = pedal;
+   g.packet_active = !manual || has_clutch;
+@@ -790,6 +823,11 @@ std::uint32_t clutch_torque(const std::uint8_t *ram, std::size_t size,
+   dynamics.timestep = std::bit_cast<float>(timestep);
+   dynamics.engagement = 1.0f - float(g.packet_pedal) / 255.0f;
+   dynamics.capacity = std::max(dynamics.capacity, std::abs(native_torque));
++  if (g.packet_version == kClutchReplayVersion) {
++    float nominal = 0;
++    if (nominal_clutch_capacity(ram, size, car.engine, nominal))
++      dynamics.capacity = std::max(dynamics.capacity, nominal);
++  }
+   const auto solution = solve_clutch(dynamics);
+   return solution.valid ? std::bit_cast<std::uint32_t>(solution.torque) : original;
+ }
+diff --git a/native/hshifter_fixture.cpp b/native/hshifter_fixture.cpp
+index 71be51cf..b8fc68ce 100644
+--- a/native/hshifter_fixture.cpp
++++ b/native/hshifter_fixture.cpp
+@@ -136,6 +136,13 @@ struct Game {
+   }
+ 
+   void enable_manual_clutch() {
++    put<std::int16_t>(engine + 0x134u, 3);
++    put<std::uint32_t>(engine + 0x138u, engine + 0x140u);
++    put<std::uint32_t>(engine + 0x13Cu, engine + 0x1A0u);
++    for (unsigned i = 0; i < 3; ++i) {
++      put<float>(engine + 0x140u + 4u * i, 100.0f + 300.0f * i);
++      put<float>(engine + 0x1A0u + 4u * i, i == 1 ? 240.0f : 150.0f);
++    }
+     put<std::uint8_t>(engine + 0x30u, 0);
+     put<std::uint8_t>(engine + 0x234u, 0);
+     put<std::uint8_t>(engine + 0x246u, 0);
+@@ -621,8 +628,8 @@ void manual_clutch_controls() {
+   Game game;
+   game.enable_manual_clutch();
+   const auto first = game.manual_packet(3, 1, 255);
+-  check(first[3] == 13 && first[26] == 2 && first[27] == 16 && first[28] == 255,
+-        "the first pedal sample records V2 even before the H gate is stable");
++  check(first[3] == 13 && first[26] == 3 && first[27] == 16 && first[28] == 255,
++        "the first pedal sample records V3 even before the H gate is stable");
+   check(game.gear() == 6 && game.clutch() == 0 && game.engagement() == 0,
+         "a fully depressed pedal immediately disconnects the existing gear");
+   game.manual_packet(3, 2, 203);
+@@ -637,8 +644,8 @@ void manual_clutch_controls() {
+   const auto torque = gt4::hshifter::clutch_torque(game.ram.data(), game.ram.size(), Game::automobile,
+       std::bit_cast<std::uint32_t>(100.0f), std::bit_cast<std::uint32_t>(1.0f),
+       std::bit_cast<std::uint32_t>(1.0f / 60.0f));
+-  check(std::bit_cast<float>(torque) > 1.0f && std::bit_cast<float>(torque) <= 200.0f,
+-        "manual friction uses validated torque capacity rather than the tiny native coasting torque");
++  check(std::bit_cast<float>(torque) == 480.0f,
++        "manual V3 uses the curve peak capacity floor instead of the small current coasting torque");
+   std::uint32_t omega = 0xDEADBEEFu;
+   check(gt4::hshifter::preserve_clutch_slip(game.ram.data(), game.ram.size(), Game::automobile, omega) &&
+         omega == std::bit_cast<std::uint32_t>(300.0f), "the RPM hook preserves independently integrated engine speed");
+@@ -702,9 +709,9 @@ void manual_clutch_replay_and_context() {
+     playback.replay(recording[i], i + 1, true, 6);
+     check(playback.gear() == expected[i].gear && playback.clutch() == expected[i].clutch &&
+           playback.engagement() == expected[i].engagement,
+-          "V2 replay reproduces accepted gears and the quantized pedal with both settings off");
++          "V3 replay reproduces accepted gears and the quantized pedal with both settings off");
+     check(gt4::hshifter::writer_target(playback.ram.data(), playback.ram.size(), Game::automobile, 9) == expected[i].writer,
+-          "V2 replay writer uses the accepted gear, including refused shifts");
++          "V3 replay writer uses the accepted gear, including refused shifts");
+   }
+   gt4::hshifter::configure(true, true);
+   playback.put<std::uint8_t>(Game::automobile + 0x624u, 5);
+@@ -797,7 +804,7 @@ void manual_clutch_gear_indicator() {
+   playback.replay(recorded, 1);
+   playback.unchanged([&] {
+     check(gt4::hshifter::gear_indicator(playback.ram.data(), playback.ram.size(), Game::automobile, 0) == 1,
+-          "V2 replay uses the recorded released pedal with both settings off and no focused wheel");
++          "V3 replay uses the recorded released pedal with both settings off and no focused wheel");
+   }, "replay HUD rendering leaves guest RAM unchanged");
+   gt4::hshifter::sample(false, 0, 2, false);
+   check(gt4::hshifter::gear_indicator(playback.ram.data(), playback.ram.size(), Game::automobile, original) == original,
+@@ -812,6 +819,60 @@ void manual_clutch_gear_indicator() {
+         "the disabled mod preserves the original HUD argument");
+ }
+ 
++void manual_clutch_capacity_and_legacy_replay() {
++  Game live;
++  live.enable_manual_clutch();
++  const auto current = live.manual_packet(6, 1, 0);
++  const auto torque = [](const Game &game) {
++    return gt4::hshifter::clutch_torque(game.ram.data(), game.ram.size(), Game::automobile,
++        std::bit_cast<std::uint32_t>(100.0f), std::bit_cast<std::uint32_t>(1.0f),
++        std::bit_cast<std::uint32_t>(1.0f / 60.0f));
++  };
++  live.unchanged([&] { check(torque(live) == std::bit_cast<std::uint32_t>(480.0f),
++      "V3 capacity is twice the validated curve peak"); }, "capacity calculation only reads guest data");
++  live.put<float>(Game::automobile + 0x5ECu, 80.0f);
++  check(torque(live) == std::bit_cast<std::uint32_t>(480.0f),
++        "the nominal clutch does not weaken with current RPM or reduced engine torque");
++
++  Game playback;
++  playback.enable_manual_clutch();
++  playback.run_mode(2);
++  gt4::hshifter::configure(false);
++  auto legacy = current;
++  legacy[26] = 2;
++  playback.replay(legacy, 1);
++  check(torque(playback) == std::bit_cast<std::uint32_t>(200.0f),
++        "V2 replay retains its exact original friction capacity with live settings off");
++  playback.replay(current, 2);
++  check(torque(playback) == std::bit_cast<std::uint32_t>(480.0f),
++        "V3 replay selects the new curve capacity independently of live settings");
++  auto unknown = current;
++  unknown[26] = 4;
++  playback.replay(unknown, 3);
++  check(torque(playback) == std::bit_cast<std::uint32_t>(1.0f),
++        "an unknown manual policy cannot reuse the preceding packet");
++
++  for (unsigned invalid = 0; invalid < 9; ++invalid) {
++    Game game;
++    game.enable_manual_clutch();
++    switch (invalid) {
++      case 0: game.put<std::int16_t>(Game::engine + 0x134u, 0); break;
++      case 1: game.put<std::int16_t>(Game::engine + 0x134u, 1025); break;
++      case 2: game.put<std::uint32_t>(Game::engine + 0x13Cu, 0x01FFFFFCu); break;
++      case 3: game.put<float>(Game::engine + 0x1A0u, std::numeric_limits<float>::quiet_NaN()); break;
++      case 4: game.put<float>(Game::engine + 0x144u, 100.0f); break;
++      case 5: game.put<float>(Game::engine + 0x144u, 50.0f); break;
++      case 6: game.put<float>(Game::engine + 0x140u, -1.0f); break;
++      case 7: game.put<std::uint32_t>(Game::engine + 0x138u, 0xFFFFFFFCu); break;
++      case 8: for (unsigned i = 0; i < 3; ++i) game.put<float>(Game::engine + 0x1A0u + 4u * i, 0.0f); break;
++    }
++    game.manual_packet(6, 1, 0);
++    game.unchanged([&] { check(torque(game) == std::bit_cast<std::uint32_t>(200.0f),
++        "invalid curve data keeps the exact previous capacity instead of inventing a nominal value"); },
++        "invalid curve fallback never writes guest RAM");
++  }
++}
++
+ void clutch_solver_dynamics() {
+   for (float ratio : {-14.f, -8.f, -3.f, 3.f, 8.f, 14.f})
+   for (float inverse : {1.f, 3.f, 8.f}) for (float axle : {2.f, 6.f, 30.f})
+@@ -856,7 +917,7 @@ void manual_clutch_geometry_and_exclusions() {
+   front.manual_packet(6, 1, 0);
+   check(front.get<float>(Game::automobile + 0x614u) == 300.0f,
+         "FF clutch uses the front axle's angular speed and current ratio");
+-  const auto expected = gt4::hshifter::solve_clutch({300, 300, 100, 3, 2.5f, 6, -200, 200, 1.f/60, 1});
++  const auto expected = gt4::hshifter::solve_clutch({300, 300, 100, 3, 2.5f, 6, -200, 480, 1.f/60, 1});
+   const auto actual = gt4::hshifter::clutch_torque(front.ram.data(), front.ram.size(), Game::automobile,
+       std::bit_cast<std::uint32_t>(100.0f), std::bit_cast<std::uint32_t>(1.0f),
+       std::bit_cast<std::uint32_t>(1.f/60));
+@@ -933,6 +994,7 @@ int main() {
+   manual_clutch_controls();
+   manual_clutch_replay_and_context();
+   manual_clutch_gear_indicator();
++  manual_clutch_capacity_and_legacy_replay();
+   clutch_solver_dynamics();
+   manual_clutch_geometry_and_exclusions();
+ #endif

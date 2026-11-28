@@ -1,0 +1,242 @@
+diff --git a/native/hshifter.cpp b/native/hshifter.cpp
+index e7dec80a..cc911191 100644
+--- a/native/hshifter.cpp
++++ b/native/hshifter.cpp
+@@ -715,6 +715,64 @@ std::uint64_t writer_target(const std::uint8_t *ram, std::size_t size,
+   return g.applied_gear;
+ }
+ 
++std::uint64_t gear_indicator(const std::uint8_t *ram, std::size_t size,
++                             std::uint32_t automobile, std::uint64_t original) {
++  if (!kSupportedTarget || !g.packet_active || !g.packet_manual || g.packet_pedal != 0 ||
++      g.manual_neutral || g.packet_frame != g.frame || g.base_frame != g.frame ||
++      g.applied_generation != g.packet_generation || g.last_applied_car != automobile ||
++      g.selection_car != automobile || !object(automobile, 0x644u, size)) return original;
++
++  // Do not call player()/packet_owner(): their rejection paths reset control
++  // state. Rendering must only observe the already applied packet's owner.
++  const std::uint64_t address = automobile, base = g.base, input = g.packet_input;
++  std::uint32_t mode = 0, pause = 0, freeze = 0, ended = 0, organization = 0;
++  std::uint32_t input_mode = 0, replay = 0, enabled = 0, owner_input = 0, engine = 0;
++  std::uint16_t inhibited = 0;
++  std::uint8_t held = 0, driver = 0, control_mode = 0, control_type = 0, state = 0, gear = 0, count_gears = 0;
++  if (ram == nullptr || size < kGuestRamSize || !base_method(ram, size, g.base) ||
++      !method(ram, size, base, 0x64u, 0x244u, 0x003D5EC0u) ||
++      !read(ram, size, base + 0xCC8u, mode) || (mode >= 2) != g.packet_replay ||
++      !read(ram, size, base + 0xCD8u, pause) || pause != 0 ||
++      !read(ram, size, base + 0xD48u, freeze) || freeze != 0 ||
++      !read(ram, size, base + 0xD80u, ended) || ended != 0 ||
++      !read(ram, size, base + 0x6Cu, organization) || organization != g.base_org ||
++      input != base + kBaseInputOffset ||
++      !method(ram, size, input, 0xD0u, 0x2Cu, 0x00426D50u) ||
++      !read(ram, size, input + 0x1C4u, input_mode) || input_mode != mode ||
++      !read(ram, size, input + 0x1C8u, replay) || replay != (g.packet_replay ? 1u : 0u) ||
++      !read(ram, size, input + 0x1CCu, enabled) || enabled == 0 ||
++      !read(ram, size, address + 0x0Cu, owner_input) || owner_input != input ||
++      !read(ram, size, address + 0x10u, engine) || engine != g.context_engine ||
++      !read(ram, size, address + 0x5BEu, inhibited) || inhibited != 0 ||
++      !read(ram, size, address + 0x5C0u, held) || held != 0 ||
++      !read(ram, size, address + 0x56Au, control_mode) || control_mode == 1 ||
++      !read(ram, size, address + 0x56Bu, driver) || driver != 0 ||
++      !read(ram, size, address + 0x546u, control_type) ||
++      (control_type != 0 && control_type != 1 && control_type != 6) ||
++      !read(ram, size, address + 0x626u, state) || state != 2 ||
++      !read(ram, size, address + 0x624u, gear) || gear != g.applied_gear ||
++      !read(ram, size, std::uint64_t(engine) + 0x236u, count_gears) ||
++      count_gears == 0 || count_gears > 8 || gear > count_gears) return original;
++
++  std::uint32_t cars = 0, count = 0, array = 0;
++  if (!object(organization, 0x64u, size) || !read(ram, size, std::uint64_t(organization) + 0x60u, cars) ||
++      !object(cars, 12u, size) || !read(ram, size, cars, count) || count == 0 || count > 64 ||
++      !read(ram, size, std::uint64_t(cars) + 8u, array) || !object(array, count * 4u, size)) return original;
++  unsigned owners = 0;
++  for (std::uint32_t i = 0; i < count; ++i) {
++    std::uint32_t record = 0, record_input = 0, car = 0;
++    if (!read(ram, size, std::uint64_t(array) + i * 4u, record) || !object(record, 0x3440u, size) ||
++        !read(ram, size, std::uint64_t(record) + 0x343Cu, record_input)) return original;
++    if (record_input == input && (++owners > 1 ||
++        !read(ram, size, std::uint64_t(record) + 0x18u, car) || car != automobile)) return original;
++  }
++  Player car{};
++  car.automobile = automobile;
++  car.engine = engine;
++  ClutchDynamics dynamics{};
++  return owners == 1 && manual_dynamics(ram, size, car, gear, dynamics) ? 1 : original;
++}
++
+ std::uint32_t clutch_torque(const std::uint8_t *ram, std::size_t size,
+                            std::uint32_t automobile, std::uint32_t engine_torque,
+                            std::uint32_t original, std::uint32_t timestep) {
+diff --git a/native/hshifter.hpp b/native/hshifter.hpp
+index 3bfbf94e..addbce15 100644
+--- a/native/hshifter.hpp
++++ b/native/hshifter.hpp
+@@ -43,6 +43,11 @@ void before_drivetrain(std::uint8_t *ram, std::size_t size, std::uint32_t automo
+ std::uint64_t writer_target(const std::uint8_t *ram, std::size_t size,
+                             std::uint32_t automobile, std::uint64_t original);
+ 
++// HUD-only observer. A released, selected manual gear is engaged visually even
++// while its physical clutch stays in friction state 2. Never changes host/RAM.
++std::uint64_t gear_indicator(const std::uint8_t *ram, std::size_t size,
++                             std::uint32_t automobile, std::uint64_t original);
++
+ // Manual-clutch AOT sites: replace the signed friction torque before native
+ // engine/axle integration, and preserve its independently integrated RPM before
+ // the original clamp/display tail. Ineligible calls preserve their arguments.
+diff --git a/native/hshifter_fixture.cpp b/native/hshifter_fixture.cpp
+index abf0a50a..71be51cf 100644
+--- a/native/hshifter_fixture.cpp
++++ b/native/hshifter_fixture.cpp
+@@ -725,6 +725,93 @@ void manual_clutch_replay_and_context() {
+         "changing Engine cannot keep a stale accepted gear writable");
+ }
+ 
++void manual_clutch_gear_indicator() {
++  constexpr std::uint64_t original = 0x123456789ABCDEF0ull;
++  Game game;
++  game.enable_manual_clutch();
++  game.manual_packet(3, 1, 255);
++  game.manual_packet(3, 2, 255);
++  const auto recorded = game.manual_packet(3, 3, 0);
++  const auto query = [&] { return gt4::hshifter::gear_indicator(
++      game.ram.data(), game.ram.size(), Game::automobile, original); };
++  game.unchanged([&] {
++    for (unsigned i = 0; i < 3; ++i) check(query() == 1,
++        "HUD marks a selected manual gear engaged after full pedal release");
++  }, "HUD queries never write guest RAM");
++  check(game.clutch() == 2 && game.engagement() == 1,
++        "normal HUD appearance never changes the physical friction state");
++
++  const auto reject_with = [&]<typename T>(std::uint32_t address, T value) {
++    const auto saved = game.get<T>(address);
++    game.put<T>(address, value);
++    game.unchanged([&] { check(query() == original,
++        "HUD preserves its full original argument when current ownership or control changes"); },
++        "an ineligible HUD query never writes RAM");
++    game.put<T>(address, saved);
++    check(query() == 1, "rejected HUD query does not reset applied host control state");
++  };
++  reject_with(Game::base + 0xCD8u, std::uint32_t(1));
++  reject_with(Game::base + 0xD48u, std::uint32_t(1));
++  reject_with(Game::base + 0xD80u, std::uint32_t(1));
++  reject_with(Game::automobile + 0x5BEu, std::uint16_t(0x100));
++  reject_with(Game::automobile + 0x5C0u, std::uint8_t(1));
++  reject_with(Game::automobile + 0x56Au, std::uint8_t(1));
++  reject_with(Game::automobile + 0x56Bu, std::uint8_t(5));
++  reject_with(Game::automobile + 0x546u, std::uint8_t(2));
++  reject_with(Game::automobile + 0x624u, std::uint8_t(4));
++  reject_with(Game::automobile + 0x10u, Game::engine + 0x1000u);
++  reject_with(Game::engine + 0x236u, std::uint8_t(2));
++  reject_with(Game::automobile + 0x0Cu, Game::input + 4u);
++  reject_with(Game::base + 0x6Cu, Game::org + 0x1000u);
++  reject_with(Game::ai_record + 0x343Cu, Game::input);
++  reject_with(Game::record + 0x18u, Game::other_car);
++  reject_with(Game::engine + 0x30u, std::uint8_t(1));
++  check(gt4::hshifter::gear_indicator(nullptr, game.ram.size(), Game::automobile, original) == original &&
++        gt4::hshifter::gear_indicator(game.ram.data(), 16, Game::automobile, original) == original &&
++        gt4::hshifter::gear_indicator(game.ram.data(), game.ram.size(), Game::other_car, original) == original,
++        "HUD ignores invalid RAM and other cars");
++
++  for (unsigned pedal = 1; pedal <= 255; ++pedal) {
++    game.manual_packet(3, 3 + pedal, pedal);
++    check(query() == original, "any nonzero calibrated pedal travel keeps the original transitional HUD");
++  }
++  game.manual_packet(3, 259, 0);
++  check(query() == 1, "releasing the pedal restores the engaged appearance");
++  game.manual_packet(-1, 260, 255);
++  game.manual_packet(-1, 261, 255);
++  game.manual_packet(-1, 262, 0);
++  check(game.gear() == 0 && query() == 1, "reverse is engaged even though its real gear index is zero");
++  game.manual_packet(0, 263, 0);
++  game.manual_packet(0, 264, 0);
++  check(game.clutch() == 0 && query() == original, "neutral retains the original dim appearance");
++  game.put<std::uint8_t>(Game::automobile + 0x56Bu, 1);
++  check(query() == original, "a neutral HUD query cannot take over the driver's start control");
++  game.put<std::uint8_t>(Game::automobile + 0x56Bu, 0);
++  game.manual_packet(3, 265, 0, true, false);
++  check(game.clutch() == 0, "HUD queries cannot erase neutral before the next packet");
++
++  Game playback;
++  playback.enable_manual_clutch();
++  gt4::hshifter::configure(false);
++  playback.run_mode(2);
++  playback.replay(recorded, 1);
++  playback.unchanged([&] {
++    check(gt4::hshifter::gear_indicator(playback.ram.data(), playback.ram.size(), Game::automobile, 0) == 1,
++          "V2 replay uses the recorded released pedal with both settings off and no focused wheel");
++  }, "replay HUD rendering leaves guest RAM unchanged");
++  gt4::hshifter::sample(false, 0, 2, false);
++  check(gt4::hshifter::gear_indicator(playback.ram.data(), playback.ram.size(), Game::automobile, original) == original,
++        "a stale packet cannot override the next frame's HUD");
++
++  Game automatic;
++  automatic.prime(3);
++  check(gt4::hshifter::gear_indicator(automatic.ram.data(), automatic.ram.size(), Game::automobile, original) == original,
++        "V1 automatic-clutch H preserves its original HUD argument");
++  gt4::hshifter::configure(false);
++  check(gt4::hshifter::gear_indicator(automatic.ram.data(), automatic.ram.size(), Game::automobile, original) == original,
++        "the disabled mod preserves the original HUD argument");
++}
++
+ void clutch_solver_dynamics() {
+   for (float ratio : {-14.f, -8.f, -3.f, 3.f, 8.f, 14.f})
+   for (float inverse : {1.f, 3.f, 8.f}) for (float axle : {2.f, 6.f, 30.f})
+@@ -824,6 +911,9 @@ int main() {
+           "Spec II torque hook preserves its original bits");
+     check(!gt4::hshifter::preserve_clutch_slip(game.ram.data(), game.ram.size(), Game::automobile, omega) &&
+           omega == 0xDEADBEEFu, "Spec II RPM hook preserves CPU output bits");
++    check(gt4::hshifter::gear_indicator(game.ram.data(), game.ram.size(), Game::automobile,
++                                     0x123456789ABCDEF0ull) == 0x123456789ABCDEF0ull,
++          "Spec II HUD observer preserves its original argument");
+   }, "Spec II manual clutch remains inactive");
+ #else
+   direct_gears_and_writer();
+@@ -842,6 +932,7 @@ int main() {
+   packet_context_reuse_and_live_authority();
+   manual_clutch_controls();
+   manual_clutch_replay_and_context();
++  manual_clutch_gear_indicator();
+   clutch_solver_dynamics();
+   manual_clutch_geometry_and_exclusions();
+ #endif
+diff --git a/scripts/hshifter_units.py b/scripts/hshifter_units.py
+index 5f1d1cf4..33265f09 100644
+--- a/scripts/hshifter_units.py
++++ b/scripts/hshifter_units.py
+@@ -31,6 +31,9 @@ SITES = {
+     "unit_00A2.cpp": {
+         b"L_00389638:\n": b"    ::gt4::hshifter::note_race_update(g_ram, kRamSize, c.r[4].w[0]);\n",
+     },
++    "unit_00A7.cpp": {
++        b"L_0039E174:\n": b"    c.r[2].d[0] = ::gt4::hshifter::gear_indicator(g_ram, kRamSize, c.r[20].w[0], c.r[2].d[0]);\n",
++    },
+     "unit_00C9.cpp": {
+         b"L_00426DE0:\n": b"    ::gt4::hshifter::record_control_packet(g_ram, kRamSize, c.r[16].w[0]);\n",
+         b"L_00426DFC:\n": b"    ::gt4::hshifter::consume_control_packet(g_ram, kRamSize, c.r[16].w[0]);\n",
+diff --git a/tests/python/test_hshifter_units.py b/tests/python/test_hshifter_units.py
+index 90e58835..967fef07 100644
+--- a/tests/python/test_hshifter_units.py
++++ b/tests/python/test_hshifter_units.py
+@@ -26,7 +26,7 @@ class HShifterUnitsTests(unittest.TestCase):
+             units.inventory_digest(units.inventory(self.source))}}))
+         self.output = self.root / "derived"
+ 
+-    def test_round_trip_preserves_input_and_changes_only_five_hook_units(self):
++    def test_round_trip_preserves_input_and_changes_only_declared_hook_units(self):
+         original = {p.name: p.read_bytes() for p in self.source.iterdir()}
+         receipt = units.prepare(self.source, self.output, self.manifest)
+         self.assertEqual(receipt["hook_units"], sorted(units.SITES))
+@@ -56,6 +56,13 @@ class HShifterUnitsTests(unittest.TestCase):
+         self.assertIn(b"c.f[3]", rpm)
+         self.assertIn(b"goto L_00351D38", rpm)
+ 
++    def test_gear_indicator_hook_only_changes_the_hud_getter_result(self):
++        site = units.SITES["unit_00A7.cpp"]
++        self.assertEqual(set(site), {b"L_0039E174:\n"})
++        self.assertEqual(site[b"L_0039E174:\n"],
++            b"    c.r[2].d[0] = ::gt4::hshifter::gear_indicator(g_ram, kRamSize, c.r[20].w[0], c.r[2].d[0]);\n")
++        self.assertNotIn("unit_0090.cpp", units.SITES)
++
+     def test_tampered_output_is_rejected(self):
+         units.prepare(self.source, self.output, self.manifest)
+         with (self.output / "unit_0094.cpp").open("ab") as stream:
