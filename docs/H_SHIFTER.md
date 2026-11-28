@@ -2,11 +2,13 @@
 
 Esta etapa añade selección directa de las marchas del jugador en GT4 NTSC-U v2.00. La configuración está en la
 sección **Wheel** del launcher. El modo permanece desactivado hasta que se asignan las seis posiciones y la reversa.
-El embrague sigue siendo automático; el pedal manual queda para una etapa posterior.
+El embrague sigue siendo automático salvo que se active por separado **Manual clutch**. El pedal progresivo,
+sus requisitos y su alcance se describen en [CLUTCH](CLUTCH.md).
 
 El release público v0.1.0 todavía no contiene este trabajo. La rama de desarrollo utiliza un launcher y un juego
 nuevos juntos, con un perfil de prueba separado. Una interfaz nueva no debe escribir su configuración sobre un
-runtime anterior: el launcher comprueba la capacidad `direct-h-shifter-v1` antes de considerar instalado el juego.
+runtime anterior: el launcher actual comprueba las capacidades `direct-h-shifter-v1` y `manual-clutch-v1`
+antes de considerar instalado el juego. El preparador también exige `direct-h-shifter-replay-v1`.
 
 ## Configuración y prueba
 
@@ -45,7 +47,7 @@ El trabajo de investigación de [luanantony en PR #255](https://github.com/moesu
 intervención contra las unidades de nuestra ISO verificada y evita el puntero cacheado y el bloque de parámetros del PR.
 
 - `Automobile + 0x624` es la relación real, no una copia del indicador del HUD.
-- Cinco inserciones en cuatro unidades AOT notifican el contexto, registran y consumen la orden por paquete, aplican el
+- Las cinco inserciones de la etapa H en cuatro unidades AOT notifican el contexto, registran y consumen la orden por paquete, aplican el
   destino después del embrague automático y antes de las fuerzas, y mantienen el escritor posterior en ese destino.
   No se generan pulsos de subir o bajar.
 - La identidad usa el input físico embebido en la carrera, compartido por `CarRecord + 0x343C` y `Automobile + 0x0C`.
@@ -57,10 +59,11 @@ intervención contra las unidades de nuestra ISO verificada y evita el puntero c
 - La ausencia de un dispositivo SDL referenciado y las asignaciones ambiguas se distinguen del punto muerto.
   Se exigen dos muestras consecutivas estables. Con la palanca conectada a la base, no se ha validado distinguir
   su desconexión física del estado sin botones que representa neutral mientras la base permanece conectada.
-- La extensión añade seis bytes después de los cuatro o seis comandos nativos. Incluye identificación, versión y
+- La extensión H con embrague automático (versión 1) añade seis bytes después de los cuatro o seis comandos nativos. Incluye identificación, versión y
   posición; la ausencia de una orden válida devuelve el control original. La compresión original conserva bytes
   inactivos entre paquetes: el productor H hereda esa cola del grabador y el consumidor restaura solo la longitud,
   para que las transiciones entre marcha, neutral y ausencia de orden no alteren las diferencias comprimidas.
+  La versión 2 del embrague manual añade siete bytes y conserva también el recorrido cuantizado del pedal.
 - `hshifter_units.py` conserva el inventario base fijado y verifica que eliminar sus inserciones recupera exactamente
   los archivos originales. Las unidades derivadas y el ejecutable permanecen privados.
 

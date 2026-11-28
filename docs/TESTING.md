@@ -171,6 +171,42 @@ el control original. Los bloqueos de salida y meta siguen activos.
   embrague y argumento del escritor. Ese flujo ocupó 152 bytes. Se corrigió la conservación de la cola inactiva porque
   el codec mantiene esos bytes al decodificar y los usa como base de sus diferencias.
 
-Estas pruebas no ejecutan la dinámica completa del coche ni certifican su trayectoria. Falta conducir una carrera
-nueva con este binario y ver su repetición completa. Las repeticiones H anteriores carecen de la información perdida;
-no pueden repararse a partir de esos datos. Los fantasmas usan un grabador distinto y quedan fuera de esta validación.
+Estas pruebas no ejecutan la dinámica completa del coche ni certifican por sí solas su trayectoria. Después de probar
+el candidato, el usuario confirmó «Funciono todo perfectamente» y pidió continuar con el embrague. Esa aceptación
+corresponde al binario H con registro de repeticiones, no al candidato de embrague manual posterior. Las repeticiones
+H anteriores carecen de la información perdida; no pueden repararse a partir de esos datos. Los fantasmas usan
+un grabador distinto y quedan fuera de esta validación.
+
+## Embrague manual experimental: candidato privado
+
+La rama `feature/manual-clutch` añade un interruptor independiente en Wheel, desactivado por defecto. El candidato
+privado lo activa por petición del usuario y conserva sus asignaciones de G29, la SDL corregida y el perfil de prueba.
+El binario H anterior permanece respaldado. El release público v0.1.0 y la instalación de Steam no se modificaron.
+
+El modelo aplica un par de fricción limitado con las inercias de motor y eje, la relación de marcha firmada y la carga
+de los neumáticos. Requiere al menos 204/255 de recorrido calibrado para cambiar de marcha o salir de neutral.
+Mantiene las restricciones originales de salida y meta. La primera geometría aceptada es de cuatro ruedas, dos por
+eje, configuración interna 0, modelo de motor 0 y disposición FR/FF. Consulta [CLUTCH](CLUTCH.md) para los límites.
+
+- Pasaron `native_hshifter` y `native_wheel` en el SDK; el controlador comprueba 597.191 condiciones, incluidas
+  las de física, entrada, cambios, neutral, bloqueos, reproducción y exclusión de configuraciones no soportadas.
+- Pasaron 25 pruebas Python de la receta y 7 del generador AOT. Los cinco parches se aplicaron en limpio sobre
+  la revisión fijada y se compararon los archivos de la etapa manual con las fuentes del candidato.
+- Pasaron 20 pruebas Rust de configuración Wheel, 15 de integración del launcher y 5 de capacidades del runtime.
+  No se afirma que la suite Rust completa esté libre de los dos fallos Windows descritos anteriormente.
+- JavaScriptCore verificó la sintaxis de los tres archivos JS modificados. Pasaron 277 comprobaciones de modelo
+  y navegación en cada idioma, en-US y pt-BR; coincidieron las 959 claves de traducción y sus placeholders.
+  Esto no sustituye una comprobación visual completa de WebKit.
+- El juego y el launcher se compilaron. La derivación comprueba siete inserciones en cinco unidades y recupera
+  exactamente las unidades base al retirarlas. El inventario base sigue siendo `83387682…`.
+- La fixture para Spec II pasó 35 comprobaciones: el mod permanece inactivo para ese segundo objetivo.
+- El codec original pasó 4.394 comprobaciones sobre 730 cuadros, los 256 valores del pedal y transiciones entre
+  paquetes originales, H versión 1 y embrague versión 2. La secuencia comprimida ocupó 2.763 bytes.
+- El módulo completo y el codec original reprodujeron 397 cuadros por modo con H y embrague desactivados en los
+  ajustes de reproducción. Coincidieron marcha, estado/acoplamiento, argumento del escritor, bits del par de fricción
+  y decisión/bits del punto de RPM. Los flujos ocuparon 152 bytes (versión 1) y 1.239 bytes (versión 2).
+
+Estas comprobaciones no ejecutan una carrera física completa. Queda pendiente la prueba del usuario con acople gradual,
+cambio rechazado sin pedal, neutral, dirección, freno, FFB y una repetición nueva. Tampoco certifican calado/rearranque,
+desgaste, temperatura, coches de tracción integral ni fantasmas. El ralentí y el indicador de RPM conservan límites
+del motor original.

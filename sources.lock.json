@@ -19,6 +19,10 @@
       {
         "path": "patches/gt4/0004-direct-h-shifter.patch",
         "sha256": "d10543ff0d2c049a98bbce3b0cd353c3d45d1f2b0532e031afd4c2c2396943f9"
+      },
+      {
+        "path": "patches/gt4/0005-manual-clutch.patch",
+        "sha256": "07b28c0513ab6da325f1c2217a55416c46ac774894435c50f6d62c11264f3587"
       }
     ]
   },
