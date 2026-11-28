@@ -1,0 +1,48 @@
+# Cambio en H: primera etapa experimental
+
+Esta etapa añade selección directa de las marchas del jugador en GT4 NTSC-U v2.00. La configuración está en la
+sección **Wheel** del launcher. El modo permanece desactivado hasta que se asignan las seis posiciones y la reversa.
+El embrague sigue siendo automático; el pedal manual queda para una etapa posterior.
+
+El release público v0.1.0 todavía no contiene este trabajo. La rama de desarrollo utiliza un launcher y un juego
+nuevos juntos, con un perfil de prueba separado. Una interfaz nueva no debe escribir su configuración sobre un
+runtime anterior: el launcher comprueba la capacidad `direct-h-shifter-v1` antes de considerar instalado el juego.
+
+## Configuración y prueba
+
+1. Conectar la palanca a la base del G29 y dejarla en punto muerto.
+2. En **Wheel**, buscar **H-pattern shifting · Experimental**, debajo de Force Feedback.
+3. Usar **Map** para cada posición 1–6 y R. Volver a punto muerto antes de iniciar cada captura.
+4. Activar el modo H. Los cambios se aplican en el siguiente **Play**.
+5. Elegir transmisión **Manual** dentro de GT4.
+6. Probar un salto válido, por ejemplo sexta a cuarta con una caja de seis marchas, o quinta a tercera con una de cinco.
+
+Las posiciones que exceden la cantidad de marchas del coche se rechazan; no se convierten silenciosamente en otra marcha.
+Punto muerto abre el embrague automático conservando el índice de relación interno. GT4 no tiene un valor propio de
+marcha neutral: su HUD puede conservar la marcha atenuada, mientras Wheel muestra N. La reversa se rechaza cuando la
+velocidad del drivetrain supera el umbral conservador usado por el selector; su escala física queda pendiente de medir.
+
+La primera identificación del jugador admite la familia de carreras `RaceSinglePlayer`; Sunday Cup es la referencia
+para comprobarla. Otros modos, repeticiones, pausa, contexto inválido o pérdida de entrada no autorizan escrituras.
+Las repeticiones y fantasmas originales no registran las posiciones H adicionales, por lo que una vuelta modificada
+puede no reproducirse fielmente. No se cambia el formato de partida.
+
+## Implementación
+
+El trabajo de investigación de [luanantony en PR #255](https://github.com/moesuito/gt4-staticrecomp/pull/255), commit
+`b4f0fab222f85ec00f63a84348714f6c7c7fd123`, identificó la transmisión. Esta adaptación comprueba los puntos de
+intervención contra las unidades de nuestra ISO verificada y evita el puntero cacheado y el bloque de parámetros del PR.
+
+- `Automobile + 0x624` es la relación real, no una copia del indicador del HUD.
+- Tres inserciones en unidades AOT notifican el contexto de carrera, aplican el destino después del embrague automático
+  y antes de las fuerzas, y mantienen el escritor posterior en el mismo destino. No se generan pulsos de subir o bajar.
+- La identidad usa el input físico embebido en la carrera, compartido por `CarRecord + 0x343C` y `Automobile + 0x0C`.
+  Se resuelve de nuevo antes de intervenir, con comprobaciones de rango, modo, pausa, propiedad y tipo de transmisión.
+- La ausencia de un dispositivo SDL referenciado y las asignaciones ambiguas se distinguen del punto muerto.
+  Se exigen dos muestras consecutivas estables. Con la palanca conectada a la base, no se ha validado distinguir
+  su desconexión física del estado sin botones que representa neutral mientras la base permanece conectada.
+- `hshifter_units.py` conserva el inventario base fijado y verifica que eliminar sus inserciones recupera exactamente
+  los archivos originales. Las unidades derivadas y el ejecutable permanecen privados.
+
+Las pruebas de configuración, generación y RAM simulada no sustituyen una prueba real en pista. La aceptación física
+debe comprobar salto de marchas sin intermedias, neutral, reversa, reinicio de carrera, dirección, pedales y FFB.

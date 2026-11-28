@@ -112,3 +112,24 @@ La comprobación física anterior de carreras/FFB sigue teniendo los límites de
 comprobar la ISO por sí solo no certifica que se haya construido el programa, que funcionen las fuerzas bajo carga
 ni que se haya eliminado el lag tras sesiones largas. La instalación integrada requiere completar el programa y la
 comprobación CoreGS antes de habilitar Play.
+
+## Cambio en H experimental: primera etapa
+
+La rama de desarrollo integra asignación de 1–6/R en Wheel y selección directa mediante tres puntos AOT en las
+unidades privadas. El pedal de embrague todavía no interviene; se conserva el automático del juego.
+
+- Pasaron 17 pruebas Rust de configuración Wheel, 14 de integración del launcher y 5 del preparador/capacidades.
+- Pasaron 23 pruebas Python de la receta y 5 del generador de unidades directas.
+- Pasaron `native_hshifter` y `native_wheel` en el SDK. La fixture actual del controlador comprueba 1.311 condiciones.
+- La derivación conserva el inventario original `83387682…` y cambia únicamente las tres inserciones declaradas.
+  La configuración CMake comprobó las unidades derivadas y la activación del controlador; el juego completó sus
+  706 tareas de construcción en un directorio separado.
+- El launcher de prueba abrió con un perfil independiente y conservó las siete asignaciones capturadas del G29.
+
+La primera prueba real descubrió un error en la condición de transmisión: el tipo 6 no representa todas las cajas MT.
+La tabla del ELF original selecciona el algoritmo manual retardado con el tipo 1 y el automático clásico con el tipo 2.
+Se corrigió la condición para los tipos manuales comprobados 0/1/6 y se añadió una regresión para MT normal,
+manteniendo bloqueado el tipo 2. En la siguiente carrera, el registro del candidato corregido mostró cambios reales
+de quinta a tercera y de tercera a primera en la transmisión del jugador, además de posiciones neutrales estables.
+El coche utilizado tiene cinco marchas. Falta la confirmación física completa del usuario sobre conducción, neutral,
+reversa y continuidad de dirección, pedales y FFB; estos registros no certifican aún todos esos comportamientos.

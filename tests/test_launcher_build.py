@@ -50,11 +50,12 @@ if stage=='build.py':
  shaders={}
  for name in ['upload','copy_read','copy_write','load_clut','display','raster','resolve','snapshot','decode']:
   path=directory/(name+'.spv');path.write_bytes(('fixture '+name).encode());shaders[path.name]=identity(path)
- receipt={'schema_version':1,'variant':'fixed','binary':identity(binary),'core':identity(core),'elf':identity(elf),
+ receipt={'schema_version':1,'variant':'fixed','features':['direct-h-shifter-v1'],'binary':identity(binary),'core':identity(core),'elf':identity(elf),
           'iso':{**identity(iso),'mtime_ns':s.st_mtime_ns},'source':{'head':lock['gt4']['revision'],'locked_source':lock['gt4'],
           'lock_sha256':hashlib.sha256(json.dumps(lock,sort_keys=True).encode()).hexdigest()},'sdk':lock['sdk'],
           'shaders':{'directory':str(directory),'files':shaders}}
  if control.get('tamper_receipt'):receipt['binary']['sha256']='0'*64
+ if control.get('legacy_runtime'):receipt['features']=[]
  (work/'artifacts/fixed/build-receipt.json').write_text(json.dumps(receipt))
 '''
 
@@ -99,11 +100,12 @@ class RuntimePreparationTests(unittest.TestCase):
     def test_three_stages_return_verified_runtime_without_native_profile_changes(self):
         game = self.builder().build()
         self.assertEqual([item["stage"] for item in self.calls(game)], ["setup.py", "build_sdl.py", "build.py"])
-        self.assertEqual(len(self.cache()["files"]), 12)
+        self.assertEqual(len(self.cache()["files"]), 13)
         self.assertEqual(self.cache()["game_dir"], str(game))
         self.assertEqual({p.name for p in (game / "shaders").iterdir()}, helper.SHADERS)
         self.assertEqual((game / "lib/libSDL3.so.0").read_bytes(), b"fixture SDL runtime")
         self.assertEqual((game / "lib/SDL3-LICENSE.txt").read_bytes(), b"fixture SDL license")
+        self.assertIn("direct-h-shifter-v1", json.loads((game / "tunning-runtime.json").read_text())["features"])
         self.assertEqual(self.saved.read_bytes(), b"keep this native save")
         self.assertEqual([item["step"] for item in self.events if item["event"] == "step"], [1, 2, 3])
         self.assertEqual(self.events[-1], {"event": "done", "game_dir": str(game), "cached": False})
@@ -167,6 +169,12 @@ class RuntimePreparationTests(unittest.TestCase):
     def test_hash_only_license_receipt_rejects_an_altered_license(self):
         (self.resources / "control.json").write_text(json.dumps({"tamper_license": True}))
         with self.assertRaisesRegex(helper.BuildError, "licencia SDL"):
+            self.builder().build()
+        self.assertFalse((self.data / "tuning-build/active-runtime.json").exists())
+
+    def test_old_runtime_cannot_be_activated_for_the_new_wheel_launcher(self):
+        (self.resources / "control.json").write_text(json.dumps({"legacy_runtime": True}))
+        with self.assertRaises(helper.BuildError):
             self.builder().build()
         self.assertFalse((self.data / "tuning-build/active-runtime.json").exists())
 

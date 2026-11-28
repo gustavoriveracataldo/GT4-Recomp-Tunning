@@ -162,8 +162,10 @@ El G29 nativo probado expone estos ejes:
 | Acelerador | `axis:2` | Invertido |
 | Freno | `axis:3` | Invertido |
 
-El embrague se muestra/calibra en el launcher; el Driving Force Pro virtual no añade un embrague funcional ni cambio
-H a GT4. Esta receta no incorpora esos mods. Revisa los botones y palancas en la interfaz según tu dispositivo.
+El embrague se muestra/calibra en el launcher; el Driving Force Pro virtual no aporta un canal de embrague manual.
+La rama experimental añade selección directa en H mediante un mod del juego, configurable en **Wheel** y desactivado
+por defecto. Conserva el embrague automático. El release v0.1.0 aún no incluye ese trabajo; consulta
+[H_SHIFTER](docs/H_SHIFTER.md) para el alcance y la prueba con launcher y runtime nuevos juntos.
 
 El FFB se mantiene activado. Comprueba fuerzas en curvas y pianos: notar solo el muelle de centrado no demuestra que
 las fuerzas del juego funcionen. La biblioteca corregida se carga desde el paquete local, sin reemplazar la SDL del

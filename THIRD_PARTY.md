@@ -33,3 +33,8 @@ musl, libfuse, squashfuse, libzstd y zlib; las fuentes y licencias originales co
 Los avisos de las dependencias Rust del launcher y de su biblioteca estándar están en
 [`LICENSES/launcher-dependencies.txt`](LICENSES/launcher-dependencies.txt), con versiones, fuentes y checksums.
 Ese inventario incluye dependencias de compilación como conjunto adicional; no todas se enlazan al programa final.
+
+La etapa experimental de cambio en H aprovecha la investigación de transmisión de luanantony en el
+[PR #255 de GT4Recomp](https://github.com/moesuito/gt4-staticrecomp/pull/255), commit
+`b4f0fab222f85ec00f63a84348714f6c7c7fd123`. La adaptación mantiene la licencia MIT del proyecto y documenta
+sus diferencias y comprobaciones en [H_SHIFTER](docs/H_SHIFTER.md).

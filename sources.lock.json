@@ -15,6 +15,10 @@
       {
         "path": "patches/gt4/0003-native-launcher-local-build.patch",
         "sha256": "b0fc9d51e99e138f2479212efe6a3b46a6ceff2b4359ec5ce672dc61be3ae2fb"
+      },
+      {
+        "path": "patches/gt4/0004-direct-h-shifter.patch",
+        "sha256": "3cfa97a83c24fa6eceb44dc94d2674d7e50514a937cbf111154d554b5d508fa8"
       }
     ]
   },
