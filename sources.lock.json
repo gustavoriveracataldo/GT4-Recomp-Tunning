@@ -23,6 +23,10 @@
       {
         "path": "patches/gt4/0005-manual-clutch.patch",
         "sha256": "07b28c0513ab6da325f1c2217a55416c46ac774894435c50f6d62c11264f3587"
+      },
+      {
+        "path": "patches/gt4/0006-manual-clutch-gear-indicator.patch",
+        "sha256": "b89a1e93d36d8252182922d3eff662e980aea0e2ac6fa364faa2447476aec002"
       }
     ]
   },

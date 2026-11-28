@@ -2,8 +2,8 @@
 
 La rama de desarrollo añade un embrague de fricción progresivo para el cambio en H de GT4 NTSC-U v2.00.
 Se configura en **Wheel**, usa la calibración existente de **Clutch** y permanece desactivado por defecto.
-No forma parte del release público v0.1.0. Su funcionamiento físico todavía requiere la prueba del usuario;
-la aceptación anterior del cambio en H no valida este nuevo modelo.
+No forma parte del release público v0.1.0. El usuario confirmó que el pedal funciona perfectamente en la prueba
+privada de Bazzite. La reproducción de una carrera nueva con embrague sigue pendiente de confirmación separada.
 
 ## Activación y uso
 
@@ -23,6 +23,10 @@ Cambiar a otra marcha o salir de neutral exige al menos **204/255, aproximadamen
 Una orden sin suficiente pedal conserva la marcha aceptada. La misma marcha puede mantenerse al soltar el pedal.
 Neutral siempre abre el embrague, incluso con el pedal suelto. Como GT4 no tiene un índice propio para neutral, el HUD
 puede conservar la marcha atenuada. La reversa conserva la restricción de velocidad del modo H.
+
+Con una marcha aceptada y el pedal completamente suelto, el HUD muestra el número con su opacidad normal.
+Neutral y el pedal pisado conservan la indicación atenuada. Esta presentación no cambia el estado físico de fricción
+del embrague ni las RPM del motor.
 
 El embrague no sustituye los bloqueos de GT4 antes de la salida ni después de la meta. Tampoco exige añadir
 un canal de embrague al Driving Force Pro virtual: este mod lee directamente el eje calibrado del dispositivo SDL.

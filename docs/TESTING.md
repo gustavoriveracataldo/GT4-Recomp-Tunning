@@ -206,7 +206,29 @@ eje, configuración interna 0, modelo de motor 0 y disposición FR/FF. Consulta 
   ajustes de reproducción. Coincidieron marcha, estado/acoplamiento, argumento del escritor, bits del par de fricción
   y decisión/bits del punto de RPM. Los flujos ocuparon 152 bytes (versión 1) y 1.239 bytes (versión 2).
 
-Estas comprobaciones no ejecutan una carrera física completa. Queda pendiente la prueba del usuario con acople gradual,
-cambio rechazado sin pedal, neutral, dirección, freno, FFB y una repetición nueva. Tampoco certifican calado/rearranque,
-desgaste, temperatura, coches de tracción integral ni fantasmas. El ralentí y el indicador de RPM conservan límites
-del motor original.
+Estas comprobaciones no ejecutan una carrera física completa. Después de probar el candidato, el usuario confirmó
+que el pedal funciona perfectamente. Señaló que el indicador de marcha permanecía tenue durante la conducción.
+La trayectoria de una repetición nueva con embrague sigue pendiente de confirmación separada. Tampoco se certifican
+calado/rearranque, desgaste, temperatura, coches de tracción integral ni fantasmas. El ralentí y el indicador de RPM
+conservan límites del motor original.
+
+### Indicador de marcha con embrague manual
+
+El HUD consulta si el embrague tiene estado interno 1. El modo manual mantiene el estado 2 para calcular fricción
+con ambas inercias, incluso con el pedal liberado; el renderer interpreta el booleano falso como opacidad al 50 %.
+Se añade un punto de presentación en `0x0039E174`, después del getter original y antes de entregar su resultado al HUD.
+Solo presenta el estado engranado para una marcha manual ya aplicada, pedal cuantizado 0 y propietario vigente.
+Neutral y pedal pisado conservan el resultado original. La consulta no escribe RAM ni modifica el estado del
+controlador; los otros consumidores del getter y la física permanecen iguales.
+
+La derivación actual añade ocho inserciones en seis unidades. La confirmación visual del candidato corregido
+queda pendiente de la siguiente prueba del usuario.
+
+- El juego recompiló y pasaron `native_hshifter` y `native_wheel`; la fixture del controlador pasó 598.195 condiciones.
+  Incluye los 255 valores no nulos del pedal, reversa frente a neutral, guardas, cambios de propietario/motor y consultas
+  repetidas sin alterar RAM ni selección interna. Spec II pasó 36 comprobaciones de inactividad.
+- Pasaron las 25 pruebas Python de la receta y las 8 del generador. Los seis parches fijados se aplicaron en limpio
+  y coincidieron con las fuentes del candidato.
+- El codec original mantuvo sus 4.394 comprobaciones sobre 730 cuadros. Los otros dos recorridos de 397 cuadros,
+  con H y embrague apagados durante la reproducción, conservaron también el resultado del observador HUD,
+  además de marcha, embrague, escritor, fricción y RPM. No cambió el tamaño de esos flujos comprimidos.

@@ -5,8 +5,8 @@ esa biblioteca no se obtiene de un EXE distribuido. Tampoco hace decompilación 
 
 Para el AppImage con la instalación integrada en el launcher original, consulta también [RELEASE](RELEASE.md).
 La receta manual de este documento sigue disponible para desarrolladores.
-La rama experimental también deriva siete inserciones AOT en cinco unidades para el cambio en H, sus repeticiones
-y el embrague manual, manteniendo intacto el inventario original de unidades. Los parches cuarto y quinto de
+La rama experimental también deriva ocho inserciones AOT en seis unidades para el cambio en H, sus repeticiones,
+el embrague manual y su indicador de marcha, manteniendo intacto el inventario original de unidades. Los parches cuarto a sexto de
 `sources.lock.json` contienen esos mods. Sus límites se describen en [H_SHIFTER](H_SHIFTER.md) y [CLUTCH](CLUTCH.md);
 el release v0.1.0 no los contiene.
 
