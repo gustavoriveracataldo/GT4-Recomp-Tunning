@@ -24,8 +24,12 @@ Punto muerto abre el embrague automático conservando el índice de relación in
 marcha neutral: su HUD puede conservar la marcha atenuada, mientras Wheel muestra N. La reversa se rechaza cuando la
 velocidad del drivetrain supera el umbral conservador usado por el selector; su escala física queda pendiente de medir.
 
-La primera identificación del jugador admite la familia de carreras `RaceSinglePlayer`; Sunday Cup es la referencia
-para comprobarla. Otros modos, pausa, contexto inválido o pérdida de entrada no autorizan control desde la palanca.
+El código posterior al release T0.2 reconoce el jugador de `RaceSinglePlayer` (GT Mode y Arcade Single Race),
+`RaceSolitaire` (licencias y pruebas individuales) y `RaceFreeRun` (Arcade Time Trial). El parche 0010 resuelve
+la entrada física mediante el getter de cada familia; en Solitaire admite ambas ubicaciones del jugador y excluye
+las dos entradas de fantasma. No modifica el formato de los paquetes de repetición ni requiere nuevas inserciones AOT.
+Sunday Cup conserva su ruta anterior. Pausa, contexto inválido o pérdida de entrada no autorizan control desde la palanca.
+La ampliación de modos requiere el runtime corregido; el release público T0.2 anterior no incluye el parche 0010.
 La palanca cede al control original desde la pantalla «presiona el acelerador», durante la salida y desde la meta.
 También respeta la retención de salida, la inhibición de cambios de la transmisión y el flag de fin de carrera.
 Durante esos periodos, ambos puntos de intervención ceden el control a GT4 sin cambiar marcha, embrague ni solicitudes
@@ -39,6 +43,14 @@ Una repetición grabada con H necesita un runtime con `direct-h-shifter-replay-v
 El contenedor de repetición y el formato de partida permanecen nativos; un ejecutable anterior puede leer la repetición,
 pero carece de la interpretación H necesaria. Los **fantasmas de una vuelta todavía no tienen soporte H validado**:
 utilizan otro grabador. Su fidelidad no queda cubierta por esta corrección.
+
+### Coches con tracción integral
+
+El cambio H con embrague automático conserva la transmisión nativa de los coches 4WD. El embrague manual experimental
+sigue limitado a FR y FF. Con **Manual clutch** activado, un coche no admitido, como el Skyline GT-R R34 medido,
+cede al control original sin aplicar las marchas directas ni la física del pedal. Para usar H en ese coche,
+desactiva **Manual clutch** antes de iniciar el juego. El soporte de los modos y el soporte físico del coche son límites
+independientes; el parche de licencias/Time Trial no convierte el solver actual en un modelo 4WD.
 
 ## Estado de la palanca en Wheel
 

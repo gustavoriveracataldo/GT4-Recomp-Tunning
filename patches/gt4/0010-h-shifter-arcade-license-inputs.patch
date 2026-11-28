@@ -1,0 +1,431 @@
+diff --git a/native/hshifter.cpp b/native/hshifter.cpp
+index cf933f87..c9896694 100644
+--- a/native/hshifter.cpp
++++ b/native/hshifter.cpp
+@@ -12,7 +12,7 @@ namespace {
+ 
+ constexpr std::size_t kGuestRamSize = 32u * 1024u * 1024u;
+ constexpr std::uint32_t kLowestObject = 0x00100000u;
+-constexpr std::uint32_t kBaseInputOffset = 0x123CCu;
++constexpr std::uint32_t kSinglePlayerInputOffset = 0x123CCu;
+ constexpr float kReverseSpeedLimit = 0.2778f;
+ constexpr std::array<std::uint8_t, 4> kReplayMagic{'G', 'T', '4', 'H'};
+ constexpr std::uint8_t kReplayVersion = 1;
+@@ -50,7 +50,7 @@ const char *description(Rejection reason) {
+     case Rejection::no_base: return "no-race-update";
+     case Rejection::stale_base: return "race-update-not-current";
+     case Rejection::base_vtable: return "race-update-vtable-unrecognized";
+-    case Rejection::unsupported_race: return "single-player-input-required";
++    case Rejection::unsupported_race: return "race-input-family-unrecognized";
+     case Rejection::race_state: return "race-not-live";
+     case Rejection::paused: return "race-paused";
+     case Rejection::frozen: return "race-frozen";
+@@ -97,6 +97,7 @@ struct State {
+   std::uint32_t display = 0;
+   std::uint32_t context_car = 0;
+   std::uint32_t context_engine = 0;
++  std::uint32_t context_input = 0;
+   std::uint32_t last_applied_car = 0;
+   bool last_was_neutral = false;
+   bool have_mode = false;
+@@ -200,7 +201,36 @@ bool method(const std::uint8_t *ram, std::size_t size, std::uint64_t object_addr
+ 
+ bool base_method(const std::uint8_t *ram, std::size_t size, std::uint32_t base) {
+   return method(ram, size, base, 0x64u, 0x3Cu, 0x00389638u) ||
+-         method(ram, size, base, 0x64u, 0x3Cu, 0x0033C470u);
++         method(ram, size, base, 0x64u, 0x3Cu, 0x0033C470u) ||
++         method(ram, size, base, 0x64u, 0x3Cu, 0x003BA6A0u);
++}
++
++// Resolve getInput(0x100) exactly as the verified v2.00 family getter does.
++// RaceSinglePlayer (including ArcadeSingle) embeds one physical RaceInput.
++// RaceSolitaire (licenses/free run) selects E48C or E84C; its separate
++// E66C/EA2C ghost inputs never gain host authority. This is read-only so the
++// HUD can use the same ownership contract without resetting control state.
++bool physical_input(const std::uint8_t *ram, std::size_t size,
++                    std::uint32_t base, std::uint32_t &input) {
++  if (!object(base, 0x70u, size)) return false;
++  std::uint32_t offset = kSinglePlayerInputOffset;
++  if (method(ram, size, base, 0x64u, 0x244u, 0x003D5EC0u)) {
++    offset = kSinglePlayerInputOffset;
++  } else if (method(ram, size, base, 0x64u, 0x244u, 0x003EA970u)) {
++    std::uint32_t alternative = 0, organization = 0, organization_alternative = 0;
++    if (!read(ram, size, std::uint64_t(base) + 0xF054u, alternative)) return false;
++    if (alternative == 0 &&
++        (!read(ram, size, std::uint64_t(base) + 0x6Cu, organization) ||
++         !object(organization, 0xE4u, size) ||
++         !read(ram, size, std::uint64_t(organization) + 0xE0u, organization_alternative))) return false;
++    offset = alternative != 0 || organization_alternative != 0 ? 0xE84Cu : 0xE48Cu;
++  } else {
++    return false;
++  }
++  const std::uint64_t address = std::uint64_t(base) + offset;
++  if (!object(address, 0x1D0u, size)) return false;
++  input = static_cast<std::uint32_t>(address);
++  return true;
+ }
+ 
+ struct Player {
+@@ -224,11 +254,11 @@ bool player(const std::uint8_t *ram, std::size_t size, Player &out,
+     reset_stability();
+     return rejected(Rejection::stale_base);
+   }
+-  if (!object(g.base, kBaseInputOffset + 0x1D0u, size) || !base_method(ram, size, g.base))
++  if (!object(g.base, 0xD84u, size) || !base_method(ram, size, g.base))
+     return rejected(Rejection::base_vtable);
+-  // This getter is the proof that getInput(0x100) belongs to this single-player
+-  // object, while other car indices use its dummy input. No HUD target heuristic.
+-  if (!method(ram, size, g.base, 0x64u, 0x244u, 0x003D5EC0u))
++  // The verified family getter selects the physical input for getInput(0x100).
++  // A ghost, another car index or a HUD target never grants host authority.
++  if (!physical_input(ram, size, g.base, out.input))
+     return rejected(Rejection::unsupported_race);
+   std::uint32_t mode = 0, pause = 0, freeze = 0, ended = 0;
+   if (!read(ram, size, std::uint64_t(g.base) + 0xCC8u, mode))
+@@ -247,8 +277,7 @@ bool player(const std::uint8_t *ram, std::size_t size, Player &out,
+     return rejected(Rejection::race_ended);
+   }
+ 
+-  const std::uint64_t input = std::uint64_t(g.base) + kBaseInputOffset;
+-  out.input = static_cast<std::uint32_t>(input);
++  const std::uint64_t input = out.input;
+   if (!method(ram, size, input, 0xD0u, 0x2Cu, 0x00426D50u))
+     return rejected(Rejection::input_vtable);
+   std::uint32_t input_mode = 0, replay = 0, input_enabled = 0;
+@@ -341,9 +370,11 @@ bool player(const std::uint8_t *ram, std::size_t size, Player &out,
+   if (!read(ram, size, std::uint64_t(out.automobile) + 0x624u, out.gear) || out.gear > out.gear_count)
+     return rejected(Rejection::gear);
+ 
+-  if (g.context_car != 0 && (g.context_car != out.automobile || g.context_engine != out.engine)) {
++  if (g.context_car != 0 && (g.context_car != out.automobile || g.context_engine != out.engine ||
++      g.context_input != out.input)) {
+     g.context_car = out.automobile;
+     g.context_engine = out.engine;
++    g.context_input = out.input;
+     reset_stability();
+     reset_application();
+     reset_selection();
+@@ -354,6 +385,7 @@ bool player(const std::uint8_t *ram, std::size_t size, Player &out,
+   }
+   g.context_car = out.automobile;
+   g.context_engine = out.engine;
++  g.context_input = out.input;
+   if (intent != Intent::packet) {
+     if (!g.on) return false;
+     if (!g.focused) return rejected(Rejection::unfocused);
+@@ -561,7 +593,8 @@ void note_race_display(const std::uint8_t *ram, std::size_t size, std::uint32_t
+ 
+ void record_control_packet(std::uint8_t *ram, std::size_t size, std::uint32_t input) {
+   if (!kSupportedTarget) return;
+-  if (std::uint64_t(input) != std::uint64_t(g.base) + kBaseInputOffset) return;
++  std::uint32_t physical = 0;
++  if (!physical_input(ram, size, g.base, physical) || input != physical) return;
+   g.prepared = false;
+   if (!g.on || !object(input, 0x1D0u, size)) return;
+   Player car;
+@@ -611,7 +644,8 @@ void consume_control_packet(std::uint8_t *ram, std::size_t size, std::uint32_t i
+   if (!kSupportedTarget) return;
+   // Other cars/ghosts may fetch controls between this player's input and
+   // physics. Their packets cannot invalidate the player's pending directive.
+-  if (std::uint64_t(input) != std::uint64_t(g.base) + kBaseInputOffset) return;
++  std::uint32_t physical = 0;
++  if (!physical_input(ram, size, g.base, physical) || input != physical) return;
+   const bool prepared = g.prepared && g.prepared_frame == g.frame;
+   const auto prepared_metadata = g.prepared_metadata;
+   const auto prepared_size = g.prepared_size;
+@@ -758,18 +792,17 @@ std::uint64_t gear_indicator(const std::uint8_t *ram, std::size_t size,
+   // Do not call player()/packet_owner(): their rejection paths reset control
+   // state. Rendering must only observe the already applied packet's owner.
+   const std::uint64_t address = automobile, base = g.base, input = g.packet_input;
+-  std::uint32_t mode = 0, pause = 0, freeze = 0, ended = 0, organization = 0;
++  std::uint32_t mode = 0, pause = 0, freeze = 0, ended = 0, organization = 0, physical = 0;
+   std::uint32_t input_mode = 0, replay = 0, enabled = 0, owner_input = 0, engine = 0;
+   std::uint16_t inhibited = 0;
+   std::uint8_t held = 0, driver = 0, control_mode = 0, control_type = 0, state = 0, gear = 0, count_gears = 0;
+   if (ram == nullptr || size < kGuestRamSize || !base_method(ram, size, g.base) ||
+-      !method(ram, size, base, 0x64u, 0x244u, 0x003D5EC0u) ||
++      !physical_input(ram, size, static_cast<std::uint32_t>(base), physical) || input != physical ||
+       !read(ram, size, base + 0xCC8u, mode) || (mode >= 2) != g.packet_replay ||
+       !read(ram, size, base + 0xCD8u, pause) || pause != 0 ||
+       !read(ram, size, base + 0xD48u, freeze) || freeze != 0 ||
+       !read(ram, size, base + 0xD80u, ended) || ended != 0 ||
+       !read(ram, size, base + 0x6Cu, organization) || organization != g.base_org ||
+-      input != base + kBaseInputOffset ||
+       !method(ram, size, input, 0xD0u, 0x2Cu, 0x00426D50u) ||
+       !read(ram, size, input + 0x1C4u, input_mode) || input_mode != mode ||
+       !read(ram, size, input + 0x1C8u, replay) || replay != (g.packet_replay ? 1u : 0u) ||
+diff --git a/native/hshifter_fixture.cpp b/native/hshifter_fixture.cpp
+index b8fc68ce..0a72e581 100644
+--- a/native/hshifter_fixture.cpp
++++ b/native/hshifter_fixture.cpp
+@@ -52,25 +52,32 @@ struct Game {
+     return value;
+   }
+ 
+-  Game() {
++  std::uint32_t physical = input;
++  std::uint32_t physical_packet = packet;
++  std::uint8_t native_prefix = 6;
++
++  explicit Game(std::uint32_t input_offset = 0x123CCu,
++                std::uint32_t getter = 0x003D5EC0u,
++                std::uint32_t update = 0x0033C470u, std::uint8_t prefix = 6)
++      : physical(base + input_offset), physical_packet(physical + 0x150u), native_prefix(prefix) {
+     put<std::uint32_t>(base + 0x64u, base_table);
+-    put<std::uint32_t>(base_table + 0x3Cu, 0x0033C470u);
+-    put<std::uint32_t>(base_table + 0x244u, 0x003D5EC0u);
++    put<std::uint32_t>(base_table + 0x3Cu, update);
++    put<std::uint32_t>(base_table + 0x244u, getter);
+     put<std::uint32_t>(base + 0x6Cu, org);
+-    put<std::uint32_t>(input + 0xD0u, input_table);
++    put<std::uint32_t>(physical + 0xD0u, input_table);
+     put<std::uint32_t>(input_table + 0x2Cu, 0x00426D50u);
+-    put<std::uint32_t>(input + 0x1CCu, 1);
+-    put<std::uint8_t>(packet + 3u, 6);
++    put<std::uint32_t>(physical + 0x1CCu, 1);
++    put<std::uint8_t>(physical_packet + 3u, native_prefix);
+     put<std::uint32_t>(org + 0x60u, cars);
+     put<std::uint32_t>(cars, 2);
+     put<std::uint32_t>(cars + 8u, array);
+     put<std::uint32_t>(array, record);
+     put<std::uint32_t>(array + 4u, ai_record);
+-    put<std::uint32_t>(record + 0x343Cu, input);
++    put<std::uint32_t>(record + 0x343Cu, physical);
+     put<std::uint32_t>(record + 0x18u, automobile);
+     put<std::uint32_t>(ai_record + 0x343Cu, 0x00622B60u);  // Dummy input is never the player.
+     put<std::uint32_t>(ai_record + 0x18u, other_car);
+-    put<std::uint32_t>(automobile + 0x0Cu, input);
++    put<std::uint32_t>(automobile + 0x0Cu, physical);
+     put<std::uint32_t>(other_car + 0x0Cu, 0x00622B60u);
+     put<std::uint32_t>(automobile + 0x10u, engine);
+     put<std::uint8_t>(automobile + 0x546u, 6);
+@@ -84,11 +91,11 @@ struct Game {
+   void tick(int gate, std::uint64_t frame, bool valid = true, bool focused = true, bool context = true) {
+     gt4::hshifter::sample(valid, gate, frame, focused);
+     if (context) gt4::hshifter::note_race_update(ram.data(), ram.size(), base);
+-    gt4::hshifter::record_control_packet(ram.data(), ram.size(), input);
+-    const auto count = get<std::uint8_t>(packet + 3u);
++    gt4::hshifter::record_control_packet(ram.data(), ram.size(), physical);
++    const auto count = get<std::uint8_t>(physical_packet + 3u);
+     if (gt4::hshifter::enabled() && (count == 10 || count == 12))
+-      std::memcpy(ram.data() + input + 0xF4u, ram.data() + packet, 32);
+-    gt4::hshifter::consume_control_packet(ram.data(), ram.size(), input);
++      std::memcpy(ram.data() + physical + 0xF4u, ram.data() + physical_packet, 32);
++    gt4::hshifter::consume_control_packet(ram.data(), ram.size(), physical);
+     gt4::hshifter::before_drivetrain(ram.data(), ram.size(), automobile);
+   }
+ 
+@@ -99,29 +106,29 @@ struct Game {
+ 
+   Packet control_packet() const {
+     Packet result{};
+-    std::memcpy(result.data(), ram.data() + packet, result.size());
++    std::memcpy(result.data(), ram.data() + physical_packet, result.size());
+     return result;
+   }
+ 
+   void control_packet(const Packet &value) {
+-    std::memcpy(ram.data() + packet, value.data(), value.size());
++    std::memcpy(ram.data() + physical_packet, value.data(), value.size());
+   }
+ 
+   void run_mode(std::uint32_t mode) {
+     put<std::uint32_t>(base + 0xCC8u, mode);
+-    put<std::uint32_t>(input + 0x1C4u, mode);
+-    put<std::uint32_t>(input + 0x1C8u, mode >= 2 ? 1u : 0u);
++    put<std::uint32_t>(physical + 0x1C4u, mode);
++    put<std::uint32_t>(physical + 0x1C8u, mode >= 2 ? 1u : 0u);
+   }
+ 
+   Packet record_packet(int gate, std::uint64_t frame, bool valid = true, bool focused = true) {
+     gt4::hshifter::sample(valid, gate, frame, focused);
+     gt4::hshifter::note_race_update(ram.data(), ram.size(), base);
+-    gt4::hshifter::record_control_packet(ram.data(), ram.size(), input);
++    gt4::hshifter::record_control_packet(ram.data(), ram.size(), physical);
+     const auto recorded = control_packet();
+-    std::memcpy(ram.data() + input + 0xF4u, recorded.data(), recorded.size());
++    std::memcpy(ram.data() + physical + 0xF4u, recorded.data(), recorded.size());
+     // The native compressor advances its cursor before the consume site.
+-    put<std::uint32_t>(input + 0x11Cu, static_cast<std::uint32_t>(frame));
+-    gt4::hshifter::consume_control_packet(ram.data(), ram.size(), input);
++    put<std::uint32_t>(physical + 0x11Cu, static_cast<std::uint32_t>(frame));
++    gt4::hshifter::consume_control_packet(ram.data(), ram.size(), physical);
+     gt4::hshifter::before_drivetrain(ram.data(), ram.size(), automobile);
+     return recorded;
+   }
+@@ -130,8 +137,8 @@ struct Game {
+     gt4::hshifter::sample(host_valid, host_gate, frame, false);
+     gt4::hshifter::note_race_update(ram.data(), ram.size(), base);
+     control_packet(value);
+-    put<std::uint32_t>(input + 0x11Cu, static_cast<std::uint32_t>(frame));
+-    gt4::hshifter::consume_control_packet(ram.data(), ram.size(), input);
++    put<std::uint32_t>(physical + 0x11Cu, static_cast<std::uint32_t>(frame));
++    gt4::hshifter::consume_control_packet(ram.data(), ram.size(), physical);
+     gt4::hshifter::before_drivetrain(ram.data(), ram.size(), automobile);
+   }
+ 
+@@ -164,12 +171,12 @@ struct Game {
+     gt4::hshifter::sample(gate_valid, gate, frame, true, pedal_valid, double(pedal) / 255.0);
+     gt4::hshifter::note_race_update(ram.data(), ram.size(), base);
+     control_packet(Packet{});  // The native producer clears all 32 bytes.
+-    put<std::uint8_t>(packet + 3u, 6);
+-    gt4::hshifter::record_control_packet(ram.data(), ram.size(), input);
++    put<std::uint8_t>(physical_packet + 3u, native_prefix);
++    gt4::hshifter::record_control_packet(ram.data(), ram.size(), physical);
+     const auto recorded = control_packet();
+-    std::memcpy(ram.data() + input + 0xF4u, recorded.data(), recorded.size());
+-    put<std::uint32_t>(input + 0x11Cu, static_cast<std::uint32_t>(frame));
+-    gt4::hshifter::consume_control_packet(ram.data(), ram.size(), input);
++    std::memcpy(ram.data() + physical + 0xF4u, recorded.data(), recorded.size());
++    put<std::uint32_t>(physical + 0x11Cu, static_cast<std::uint32_t>(frame));
++    gt4::hshifter::consume_control_packet(ram.data(), ram.size(), physical);
+     gt4::hshifter::before_drivetrain(ram.data(), ram.size(), automobile);
+     return recorded;
+   }
+@@ -187,6 +194,137 @@ struct Game {
+ };
+ 
+ #ifndef GT4_TARGET_SPEC2
++struct RaceLayout {
++  std::uint32_t offset, getter, update, alternate, organization_alternate;
++};
++
++// Verified family getters, including both branches of Solitaire's primary input.
++constexpr std::array<RaceLayout, 5> race_layouts{{
++  {0x123CCu, 0x003D5EC0u, 0x0033C470u, 0, 0},  // ArcadeSingle / GT mode
++  {0xE48Cu, 0x003EA970u, 0x0033C470u, 0, 0},   // License / MachineTest
++  {0xE48Cu, 0x003EA970u, 0x003BA6A0u, 0, 0},   // FreeRun / Time Trial
++  {0xE84Cu, 0x003EA970u, 0x0033C470u, 0x100, 0},
++  {0xE84Cu, 0x003EA970u, 0x003BA6A0u, 0, 0x80000000u},
++}};
++
++void select_layout(Game &game, const RaceLayout &layout) {
++  game.put<std::uint32_t>(Game::base + 0xF054u, layout.alternate);
++  game.put<std::uint32_t>(Game::org + 0xE0u, layout.organization_alternate);
++}
++
++void arcade_and_license_inputs() {
++  for (const auto &layout : race_layouts) {
++    for (std::uint8_t prefix : {4, 6}) {
++      Game game(layout.offset, layout.getter, layout.update, prefix);
++      select_layout(game, layout);
++      game.record_packet(4, 1);
++      const auto recorded = game.record_packet(4, 2);
++      check(game.gear() == 4 && recorded[3] == prefix + 6,
++            "each verified race layout records and applies an automatic-clutch H gear");
++      check(gt4::hshifter::writer_target(game.ram.data(), game.ram.size(), Game::automobile, 5) == 4,
++            "each verified layout keeps the direct writer target");
++      game.unchanged([&] {
++        gt4::hshifter::before_drivetrain(game.ram.data(), game.ram.size(), Game::other_car);
++      }, "other cars remain untouched in every race layout");
++      gt4::hshifter::configure(false);
++      game.run_mode(2);
++      game.put<std::uint8_t>(Game::automobile + 0x624u, 6);
++      game.replay(recorded, 3, true, 1);
++      check(game.gear() == 4, "each layout replays H metadata with the live mod disabled");
++
++      Game manual(layout.offset, layout.getter, layout.update, prefix);
++      select_layout(manual, layout);
++      manual.enable_manual_clutch();
++      std::array<Game::Packet, 4> packets{};
++      std::array<std::uint8_t, 4> gears{}, clutches{};
++      std::array<float, 4> engagement{};
++      const std::array<unsigned, 4> pedals{255, 255, 128, 0};
++      for (unsigned i = 0; i < pedals.size(); ++i) {
++        packets[i] = manual.manual_packet(3, i + 1, pedals[i]);
++        gears[i] = manual.gear();
++        clutches[i] = manual.clutch();
++        engagement[i] = manual.engagement();
++      }
++      check(manual.gear() == 3 && manual.clutch() == 2 && manual.engagement() == 1,
++            "each layout supports pedal-gated direct shifts and a progressive clutch");
++      manual.unchanged([&] {
++        check(gt4::hshifter::gear_indicator(manual.ram.data(), manual.ram.size(), Game::automobile, 2) == 1,
++              "each layout presents a released manual gear as engaged");
++      }, "the HUD observer never writes in new race layouts");
++      Game playback(layout.offset, layout.getter, layout.update, prefix);
++      select_layout(playback, layout);
++      playback.enable_manual_clutch();
++      playback.run_mode(2);
++      gt4::hshifter::configure(false);
++      for (unsigned i = 0; i < packets.size(); ++i) {
++        playback.replay(packets[i], i + 1, true, 1);
++        check(playback.gear() == gears[i] && playback.clutch() == clutches[i] && playback.engagement() == engagement[i],
++              "new layouts replay V3 gears and clutch independently of live input");
++      }
++      Game::Packet stock{};
++      stock[3] = prefix;
++      playback.control_packet(stock);
++      playback.put<std::uint32_t>(playback.physical + 0x11Cu, 5);
++      gt4::hshifter::configure(true, true);
++      playback.unchanged([&] { playback.replay(stock, 5, true, 1); },
++                         "stock race replays and license demos retain original controls");
++
++      Game guards(layout.offset, layout.getter, layout.update, prefix);
++      select_layout(guards, layout);
++      guards.prime(4);
++      guards.put<std::uint8_t>(Game::automobile + 0x56Bu, 5);
++      guards.unchanged([&] {
++        gt4::hshifter::before_drivetrain(guards.ram.data(), guards.ram.size(), Game::automobile);
++        check(gt4::hshifter::writer_target(guards.ram.data(), guards.ram.size(), Game::automobile, 6) == 6,
++              "new layouts respect original start and finish driver ownership");
++      }, "scripted control is not overwritten by a new race family");
++      gt4::hshifter::configure(false);
++      guards.unchanged([&] { guards.tick(1, 3); guards.tick(1, 4); },
++                       "disabling the mod keeps new-layout RAM unchanged");
++    }
++  }
++}
++
++void solitaire_ghosts_and_input_switch() {
++  for (const auto &layout : race_layouts) {
++    if (layout.getter != 0x003EA970u) continue;
++    Game game(layout.offset, layout.getter, layout.update);
++    select_layout(game, layout);
++    game.prime(4);
++    const auto directive = game.control_packet();
++    for (std::uint32_t offset : {0xE66Cu, 0xEA2Cu}) {
++      const auto ghost = Game::base + offset;
++      game.put<std::uint32_t>(ghost + 0xD0u, Game::input_table);
++      game.put<std::uint32_t>(ghost + 0x1CCu, 1);
++      game.put<std::uint8_t>(ghost + 0x153u, 6);
++      game.unchanged([&] {
++        gt4::hshifter::record_control_packet(game.ram.data(), game.ram.size(), ghost);
++        gt4::hshifter::consume_control_packet(game.ram.data(), game.ram.size(), ghost);
++      }, "neither Solitaire ghost input can record or consume host directives");
++      check(game.control_packet() == directive &&
++            gt4::hshifter::writer_target(game.ram.data(), game.ram.size(), Game::automobile, 6) == 4,
++            "ghost packets cannot invalidate the physical player's directive");
++    }
++  }
++  Game switched(0xE48Cu, 0x003EA970u);
++  switched.prime(4);
++  switched.put<std::uint32_t>(Game::base + 0xF054u, 1);
++  switched.physical = Game::base + 0xE84Cu;
++  switched.physical_packet = switched.physical + 0x150u;
++  switched.put<std::uint32_t>(switched.physical + 0xD0u, Game::input_table);
++  switched.put<std::uint32_t>(switched.physical + 0x1CCu, 1);
++  switched.put<std::uint32_t>(Game::record + 0x343Cu, switched.physical);
++  switched.put<std::uint32_t>(Game::automobile + 0x0Cu, switched.physical);
++  switched.put<std::uint8_t>(switched.physical_packet + 3u, 6);
++  switched.put<std::uint8_t>(Game::automobile + 0x624u, 6);
++  switched.record_packet(4, 3);
++  check(switched.gear() == 6, "switching physical buffers cannot reuse an old stable gate");
++  switched.record_packet(4, 4);
++  check(switched.gear() == 6, "the replacement physical buffer needs a fresh first sample");
++  switched.record_packet(4, 5);
++  check(switched.gear() == 4, "fresh samples enable the selected replacement buffer");
++}
++
+ void direct_gears_and_writer() {
+   Game game;
+   game.prime();
+@@ -977,6 +1115,8 @@ int main() {
+           "Spec II HUD observer preserves its original argument");
+   }, "Spec II manual clutch remains inactive");
+ #else
++  arcade_and_license_inputs();
++  solitaire_ghosts_and_input_switch();
+   direct_gears_and_writer();
+   disabled_identity();
+   debounce_disconnect_and_focus();

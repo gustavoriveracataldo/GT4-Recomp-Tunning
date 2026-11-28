@@ -40,7 +40,11 @@ El launcher rechaza un embrague manual sin eje analógico válido.
 
 La primera implementación admite los coches con disposición interna FR o FF, modelo de motor 0 y configuración
 de ruedas 0: cuatro ruedas, dos por eje. Comprueba esos datos antes de intervenir; las demás configuraciones ceden
-al control original. La tracción integral y otras geometrías no tienen embrague manual validado.
+al control original. La tracción integral y otras geometrías no están admitidas por el embrague manual.
+La medición del Skyline GT-R R34 en Arcade Single Race confirmó una disposición 4WD de tipo interno 5;
+no equivale a la ruta FR. Con Manual clutch activado se conserva el control original, incluidas las marchas.
+Para usar la palanca H con ese coche, desactiva Manual clutch y conserva el embrague automático nativo.
+El código del parche 0010 amplía los modos de entrada a licencias y Arcade Time Trial, manteniendo estos límites físicos.
 La identificación del jugador conserva el alcance `RaceSinglePlayer` del modo H; no se extiende a todos los modos.
 
 El par de fricción usa la relación firmada de la marcha, ambas inercias y la carga del eje motriz del juego.
