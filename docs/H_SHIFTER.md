@@ -63,7 +63,8 @@ intervención contra las unidades de nuestra ISO verificada y evita el puntero c
   posición; la ausencia de una orden válida devuelve el control original. La compresión original conserva bytes
   inactivos entre paquetes: el productor H hereda esa cola del grabador y el consumidor restaura solo la longitud,
   para que las transiciones entre marcha, neutral y ausencia de orden no alteren las diferencias comprimidas.
-  La versión 2 del embrague manual añade siete bytes y conserva también el recorrido cuantizado del pedal.
+  Las versiones 2 y 3 del embrague manual añaden siete bytes y conservan también el recorrido cuantizado del pedal.
+  La versión 3 selecciona la capacidad nominal corregida; las repeticiones versión 2 conservan la física anterior.
 - `hshifter_units.py` conserva el inventario base fijado y verifica que eliminar sus inserciones recupera exactamente
   los archivos originales. Las unidades derivadas y el ejecutable permanecen privados.
 

@@ -221,8 +221,7 @@ Solo presenta el estado engranado para una marcha manual ya aplicada, pedal cuan
 Neutral y pedal pisado conservan el resultado original. La consulta no escribe RAM ni modifica el estado del
 controlador; los otros consumidores del getter y la física permanecen iguales.
 
-La derivación actual añade ocho inserciones en seis unidades. La confirmación visual del candidato corregido
-queda pendiente de la siguiente prueba del usuario.
+La derivación actual añade ocho inserciones en seis unidades. El usuario confirmó que el indicador funciona bien.
 
 - El juego recompiló y pasaron `native_hshifter` y `native_wheel`; la fixture del controlador pasó 598.195 condiciones.
   Incluye los 255 valores no nulos del pedal, reversa frente a neutral, guardas, cambios de propietario/motor y consultas
@@ -232,3 +231,33 @@ queda pendiente de la siguiente prueba del usuario.
 - El codec original mantuvo sus 4.394 comprobaciones sobre 730 cuadros. Los otros dos recorridos de 397 cuadros,
   con H y embrague apagados durante la reproducción, conservaron también el resultado del observador HUD,
   además de marcha, embrague, escritor, fricción y RPM. No cambió el tamaño de esos flujos comprimidos.
+
+### Respuesta después de cambiar con embrague manual
+
+La medición privada del RX-7 encontró dos intervalos de aproximadamente 0,51 y 0,58 segundos con pedal de embrague
+liberado, acelerador solicitado/final al 100 % y más de 40 rad/s de diferencia entre motor y transmisión.
+El limitador estaba apagado. La capacidad anterior seguía el par instantáneo y dejaba poco margen para sincronizar
+las inercias al volver a acelerar. El usuario identificó el problema en **Manual clutch**; H con embrague automático
+conserva su comportamiento anterior.
+
+La política nueva establece un piso de capacidad igual a dos veces el pico de la curva de par del coche,
+sin sustituir el solver de fricción. La curva observada del RX-7 tiene 15 puntos y un pico base de aproximadamente
+291,44 en las unidades de par del juego. El margen de dos es una calibración del mod, no un dato del fabricante.
+La validación comprueba conteo, punteros, rangos, valores finitos y orden de RPM. Los datos inválidos conservan
+la capacidad anterior.
+
+Las grabaciones nuevas usan metadatos manuales versión 3. Las versiones 1 y 2 siguen interpretándose con sus
+políticas originales, incluso con los ajustes live apagados. La confirmación física de la respuesta corregida
+y de una repetición nueva queda pendiente de la prueba del usuario.
+
+- El juego recompiló y pasaron `native_hshifter` y `native_wheel`; el controlador pasó 598.979 comprobaciones.
+  Los casos nuevos distinguen el par exacto de V2 y V3, mantienen el piso al cambiar el par instantáneo y comprueban
+  el fallback exacto con curva inválida. Spec II conserva sus 36 comprobaciones de inactividad.
+- Las versiones de metadatos desconocidas se rechazan. No se añade ningún punto AOT: siguen siendo ocho inserciones
+  en seis unidades, con el inventario original intacto.
+- Pasaron las 26 pruebas Python de la receta y las 8 del generador. Los siete parches fijados se aplicaron en limpio
+  y coincidieron con las fuentes compiladas.
+- El codec original pasó 5.930 comprobaciones sobre 986 cuadros, incluyendo los 256 valores de pedal tanto en V2
+  como en V3 y transiciones entre versiones. El flujo comprimido de esa secuencia ocupó 5.388 bytes.
+  Los recorridos de módulo real y codec mantuvieron 397 cuadros por modo con ajustes live apagados: V1 ocupó 152 bytes
+  y V3 1.239 bytes, con coincidencia de marcha, embrague, escritor, fricción, RPM e indicador HUD.

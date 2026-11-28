@@ -247,7 +247,7 @@ def build(args):
     (artifact_dir / "SHA256SUMS").write_text(f"{identity['sha256']}  gt4_linux_window\n", encoding="utf-8")
     head = subprocess.check_output(["git", "-C", str(checkout), "rev-parse", "HEAD"], text=True).strip()
     receipt = {"schema_version": 1, "variant": args.variant, "created_utc": datetime.now(timezone.utc).isoformat(),
-               "features": ["direct-h-shifter-v1", "direct-h-shifter-replay-v1", "manual-clutch-v1"],
+               "features": ["direct-h-shifter-v1", "direct-h-shifter-replay-v1", "manual-clutch-v1", "manual-clutch-replay-v3"],
                "source_dir": str(checkout), "build_dir": str(build_dir), "binary": identity, "iso": iso_record,
                "core": file_identity(producer / "CORE.GT4", sha256), "elf": file_identity(producer / "SCUS_973.28.elf", sha256),
                "shaders": {"directory": str(shader_dir), "files": shader_pins}, "build_options": options,

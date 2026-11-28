@@ -7,7 +7,8 @@ privada de Bazzite. La reproducción de una carrera nueva con embrague sigue pen
 
 ## Activación y uso
 
-1. Usar juntos el launcher y el runtime nuevos. El runtime debe declarar `manual-clutch-v1` y las capacidades H.
+1. Usar juntos el launcher y el runtime nuevos. El runtime actual declara `manual-clutch-v1`,
+   `manual-clutch-replay-v3` y las capacidades H.
 2. En **Wheel**, asignar un eje analógico a **Clutch**. Comprobar recorrido completo, inversión, zona muerta y saturación.
    El G29 probado utiliza `axis:1` invertido; otros dispositivos pueden tener otra asignación.
 3. Configurar y activar **H-pattern shifting · Experimental**, como explica [H_SHIFTER](H_SHIFTER.md).
@@ -41,8 +42,14 @@ al control original. La tracción integral y otras geometrías no tienen embragu
 La identificación del jugador conserva el alcance `RaceSinglePlayer` del modo H; no se extiende a todos los modos.
 
 El par de fricción usa la relación firmada de la marcha, ambas inercias y la carga del eje motriz del juego.
-Su capacidad se estima a partir del par de motor y del par de embrague nativo. Es una elección del mod, no una
-especificación del embrague de cada vehículo. El pedal se cuantiza a 256 valores, iguales en directo y en reproducción.
+Su capacidad actual tiene un piso nominal de dos veces el pico de la curva de par del coche. Conserva además la
+envolvente del par de motor y embrague nativos cuando sea mayor. Ese margen es una calibración del mod, no una
+especificación del embrague de cada vehículo. Evita que un embrague totalmente liberado permanezca patinando porque
+su capacidad apenas supera el par instantáneo del motor. No fuerza un salto de RPM ni elimina la reacción de las inercias.
+Si el descriptor de la curva es inválido, conserva el cálculo anterior. Las curvas deben tener de 1 a 1.024 puntos
+finitos, posiciones de RPM estrictamente crecientes y un pico de par positivo. No se presupone la ubicación de sus arrays.
+El efecto de mejoras de potencia, condición del motor y NOS sobre esta calibración no está certificado para todos los coches.
+El pedal se cuantiza a 256 valores, iguales en directo y en reproducción.
 
 El ralentí y el indicador de RPM mantienen el comportamiento original de GT4. No se han añadido calado persistente,
 arranque del motor, temperatura ni desgaste. Aunque la velocidad física del motor pueda caer, no se certifica
@@ -51,11 +58,12 @@ por intentar cambiar sin pedal; se rechaza la selección.
 
 ## Repeticiones
 
-Las carreras nuevas con embrague manual guardan posición H y recorrido del pedal en la extensión versión 2 del paquete
+Las carreras nuevas con embrague manual guardan posición H y recorrido del pedal en la extensión versión 3 del paquete
 de control nativo. La reproducción usa esos valores grabados aunque H y el embrague estén apagados en Wheel o no haya
-volante conectado. Las repeticiones H versión 1 siguen usando el embrague automático anterior.
+volante conectado. Las repeticiones H versión 1 siguen usando el embrague automático anterior. Las manuales versión 2
+conservan exactamente su capacidad de fricción previa; no se les aplica el piso nominal de la versión 3.
 
-Una carrera con embrague manual necesita un runtime compatible con `manual-clutch-v1` para reproducir ese comportamiento.
+Una carrera nueva con embrague manual necesita un runtime compatible con `manual-clutch-replay-v3` para reproducir ese comportamiento.
 No se cambia el contenedor nativo de la repetición ni el formato de la tarjeta. Un runtime anterior puede abrir el archivo,
 pero no reproducirá correctamente los controles nuevos. Las repeticiones H de antes del arreglo de registro no pueden
 recuperar las órdenes perdidas. Los fantasmas usan otro grabador y quedan fuera de la validación.
