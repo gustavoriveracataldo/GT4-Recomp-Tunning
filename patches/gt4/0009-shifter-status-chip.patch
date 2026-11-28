@@ -1,0 +1,651 @@
+diff --git a/launcher/crates/gt4l-tauri/src/pad_service.rs b/launcher/crates/gt4l-tauri/src/pad_service.rs
+index 8978a9c6..1cd572e8 100644
+--- a/launcher/crates/gt4l-tauri/src/pad_service.rs
++++ b/launcher/crates/gt4l-tauri/src/pad_service.rs
+@@ -318,6 +318,7 @@ struct Wheels {
+     listed_at: Option<Instant>,
+     capture: Option<PendingWheelCapture>,
+     last_status: Value,
++    shifter: wheel_service::ShifterDetection,
+ }
+ 
+ struct PendingWheelCapture {
+@@ -348,6 +349,7 @@ impl Wheels {
+             configured_guid: configured,
+             game_running,
+             watching: self.watching(),
++            shifter_detected: self.shifter.detected(),
+         })
+     }
+ 
+@@ -377,8 +379,13 @@ impl Wheels {
+             let entries = &self.entries;
+             self.counts.retain(|id, _| entries.iter().any(|entry| entry.id == *id));
+         }
+-        let configured = configured_wheel(app);
++        let config = {
++            let shared = app.state::<Shared>();
++            let state = state::lock(shared.inner());
++            state.wheel.clone()
++        };
+         if game_running || !self.watching() {
++            self.shifter.update(&config, &self.entries, None);
+             if !self.reader.is_empty() || self.capture.is_some() {
+                 self.close(if game_running { "the game is running" } else { CAPTURE_CANCELLED });
+             }
+@@ -391,6 +398,7 @@ impl Wheels {
+                 }
+             }
+             let readings = self.reader.read(&self.entries);
++            self.shifter.update(&config, &self.entries, Some(&readings));
+             let _ = app.emit("wheel-live", wheel_service::live_json(&readings));
+             let captured = self.capture.as_mut().and_then(|pending| pending.state.step(&readings));
+             if let Some(captured) = captured {
+@@ -401,7 +409,7 @@ impl Wheels {
+                 }
+             }
+         }
+-        self.publish(app, handle, &configured, game_running);
++        self.publish(app, handle, &config.device_guid, game_running);
+     }
+ 
+     /// Starts a capture: the device the game drives now is the one plain sources mean.
+@@ -524,6 +532,8 @@ fn run(app: AppHandle, commands: Receiver<Command>, handle: Handle) {
+                     // TASK-181: the game starts. Every handle goes (the wheel's, the gamepads', any haptic one): SDL shuts
+                     // down when `SdlPads` is dropped.
+                     wheels.close("the game is running");
++                    wheels.shifter.reset();
++                    wheels.publish(&app, &handle, &configured_wheel(&app), true);
+                     if let Some(pending) = capture.take() {
+                         let _ = pending.reply.send(Err("controller input is paused while the game runs".to_string()));
+                     }
+@@ -587,6 +597,7 @@ fn run(app: AppHandle, commands: Receiver<Command>, handle: Handle) {
+             // A window hidden for the game holds nothing of SDL.
+             if game_running {
+                 wheels.close("the game is running");
++                wheels.shifter.reset();
+                 if sdl.take().is_some() {
+                     log(&app, "controller input: SDL3 closed while the game runs");
+                 }
+@@ -608,6 +619,7 @@ fn run(app: AppHandle, commands: Receiver<Command>, handle: Handle) {
+                         },
+                     );
+                     wheels.listed_at = None;
++                    wheels.shifter.reset();
+                     sdl = Some(pads);
+                 }
+                 Err(message) => {
+diff --git a/launcher/crates/gt4l-tauri/src/wheel_service.rs b/launcher/crates/gt4l-tauri/src/wheel_service.rs
+index d14b84cc..53392420 100644
+--- a/launcher/crates/gt4l-tauri/src/wheel_service.rs
++++ b/launcher/crates/gt4l-tauri/src/wheel_service.rs
+@@ -2,17 +2,19 @@
+ //! device the game drives, and the facts `system.txt` lists. Pure: `pad_service` owns SDL and calls these.
+ //!
+ //! Events:
+-//! - `wheel-status` `{available, error, game_running, watching, primary, configured, configured_connected, devices}`:
++//! - `wheel-status` `{available, error, game_running, watching, primary, configured, configured_connected, devices, shifter}`:
+ //!   on every change. `devices` lists the wheels and the auxiliary joysticks (pedals, shifters); gamepads belong to the
+ //!   Controls page. A device is `{id, guid, name, vid_pid, sdl_type, is_gamepad, role, axes, buttons, hats, haptic,
+ //!   features, family, family_name, model, matched_by, software, direct_drive, force_feedback, notes}`; the counts and
+ //!   `haptic` are `null` until the page's live view opened the device, `features` until a force test ran.
++//!   `shifter.detected` confirms stable mapped gear activity in this SDL session, independently of H enabled.
+ //! - `wheel-live` `{devices: [{id, guid, axes, pressed, hats}]}`: about 60 times a second while the Wheel page is shown
+ //!   (`wheel_watch`), the game is not running and a device is open. `pressed` holds the indices of the buttons down.
+ 
+ use std::collections::BTreeMap;
+ 
+ use gt4l_core::log_export::WheelFact;
++use gt4l_core::wheel::{self, Source, SourceKind, WheelConfig, SHIFTER_POSITIONS};
+ use gt4l_core::wheel_capture::Reading;
+ use gt4l_core::wheel_identity;
+ use gt4l_platform::sdl_wheels::{Counts, Features, JoystickEntry};
+@@ -34,6 +36,107 @@ pub fn page_devices(entries: &[JoystickEntry]) -> Vec<&JoystickEntry> {
+     entries.iter().filter(|entry| entry.is_wheel_page_device()).collect()
+ }
+ 
++/// Evidence of a mapped H-gate position in this SDL session, independent of the mod's on/off setting.
++/// A base-connected Logitech shifter has no presence bit: neutral alone cannot prove it is plugged in.
++#[derive(Default)]
++pub struct ShifterDetection {
++    identity: Option<ShifterIdentity>,
++    candidate: Option<usize>,
++    detected: bool,
++}
++
++#[derive(PartialEq)]
++struct ShifterIdentity {
++    primary: u32,
++    configured: String,
++    sources: Vec<(Source, u32, String)>,
++}
++
++impl ShifterDetection {
++    pub fn detected(&self) -> bool {
++        self.detected
++    }
++
++    /// Drop evidence when SDL closes; instance IDs are meaningful only within that session.
++    pub fn reset(&mut self) {
++        *self = Self::default();
++    }
++
++    fn identity(config: &WheelConfig, entries: &[JoystickEntry]) -> Option<ShifterIdentity> {
++        if !config.shifter.complete() {
++            return None;
++        }
++        let primary = primary(entries, &config.device_guid)?;
++        let mut sources: Vec<(Source, u32, String)> = Vec::new();
++        for position in SHIFTER_POSITIONS {
++            let source = wheel::parse_source(config.shifter.bindings.get(position)?).ok()??;
++            if source.kind == SourceKind::Axis {
++                return None;
++            }
++            let entry = if source.device_guid.is_empty() {
++                entries.iter().find(|entry| entry.id == primary)?
++            } else {
++                let mut matching = entries.iter().filter(|entry| entry.guid.eq_ignore_ascii_case(&source.device_guid));
++                let entry = matching.next()?;
++                if matching.next().is_some() {
++                    return None;
++                }
++                entry
++            };
++            // Plain and GUID-qualified spellings of the same physical input are still duplicates.
++            if sources.iter().any(|(other, id, _)| {
++                *id == entry.id && other.kind == source.kind && other.index == source.index && other.direction == source.direction
++            }) {
++                return None;
++            }
++            sources.push((source, entry.id, entry.guid.to_ascii_lowercase()));
++        }
++        Some(ShifterIdentity { primary, configured: config.device_guid.to_ascii_lowercase(), sources })
++    }
++
++    /// Check topology even when not watching. Only live readings can establish detection, after two equal samples.
++    /// `None` means the launcher is not reading the wheel; it does not mean the shifter is disconnected.
++    pub fn update(&mut self, config: &WheelConfig, entries: &[JoystickEntry], readings: Option<&[Reading]>) {
++        let identity = Self::identity(config, entries);
++        if self.identity != identity {
++            self.reset();
++            self.identity = identity;
++        }
++        let (Some(identity), Some(readings)) = (&self.identity, readings) else {
++            self.candidate = None;
++            return;
++        };
++        let mut active = Vec::new();
++        for (position, (source, id, guid)) in identity.sources.iter().enumerate() {
++            let reading = readings.iter().find(|reading| reading.id == *id && reading.guid.eq_ignore_ascii_case(guid));
++            let pressed = reading.and_then(|reading| match source.kind {
++                SourceKind::Button => reading.buttons.get(source.index as usize).copied(),
++                SourceKind::AxisPositive => reading.axes.get(source.index as usize).map(|raw| *raw > 16384),
++                SourceKind::AxisNegative => reading.axes.get(source.index as usize).map(|raw| *raw < -16384),
++                SourceKind::Hat => reading.hats.get(source.index as usize).map(|bits| {
++                    let mask = match source.direction { "up" => 1, "right" => 2, "down" => 4, "left" => 8, _ => 0 };
++                    bits & mask != 0
++                }),
++                SourceKind::Axis => None,
++            });
++            match pressed {
++                Some(true) => active.push(position),
++                Some(false) => {}
++                None => {
++                    self.candidate = None;
++                    self.detected = false;
++                    return;
++                }
++            }
++        }
++        let candidate = (active.len() == 1).then(|| active[0]);
++        if candidate.is_some() && self.candidate == candidate {
++            self.detected = true;
++        }
++        self.candidate = candidate;
++    }
++}
++
+ /// TASK-189: whether a `wheel-status` payload lists a wheel, which is exactly when Play plugs the virtual Driving Force
+ /// Pro into the game. `None` when the status cannot say (SDL3 did not start or has not listed anything yet): the caller
+ /// then keeps what it had instead of switching the wheel off on a guess. Auxiliary devices (a pedal set or a shifter on
+@@ -102,6 +205,7 @@ pub struct StatusInputs<'a> {    pub available: bool,
+     pub configured_guid: &'a str,
+     pub game_running: bool,
+     pub watching: bool,
++    pub shifter_detected: bool,
+ }
+ 
+ /// The `wheel-status` payload.
+@@ -116,6 +220,7 @@ pub fn status_json(inputs: &StatusInputs<'_>) -> Value {
+         "error": inputs.error,
+         "game_running": inputs.game_running,
+         "watching": inputs.watching,
++        "shifter": { "detected": inputs.shifter_detected },
+         "primary": primary,
+         "configured": inputs.configured_guid,
+         "configured_connected": !inputs.configured_guid.is_empty()
+@@ -175,6 +280,151 @@ mod tests {
+         ]
+     }
+ 
++    fn shifter_config() -> WheelConfig {
++        let mut config = WheelConfig::default();
++        config.device_guid = G27.into();
++        config.shifter.bindings = SHIFTER_POSITIONS.iter().enumerate().map(|(index, name)| (name.to_string(), format!("btn:{index}"))).collect();
++        config
++    }
++
++    fn shifter_reading(pressed: &[usize]) -> Vec<Reading> {
++        vec![Reading { id: 5, guid: G27.into(), buttons: (0..7).map(|index| pressed.contains(&index)).collect(), ..Reading::default() }]
++    }
++
++    fn observe_twice(detection: &mut ShifterDetection, config: &WheelConfig, entries: &[JoystickEntry], readings: &[Reading]) {
++        detection.update(config, entries, Some(readings));
++        detection.update(config, entries, Some(readings));
++    }
++
++    #[test]
++    fn shifter_detection_needs_stable_gear_activity_even_with_h_disabled() {
++        let mut detection = ShifterDetection::default();
++        let mut config = shifter_config();
++        let entries = setup();
++        observe_twice(&mut detection, &config, &entries, &shifter_reading(&[]));
++        assert!(!detection.detected(), "neutral and available buttons do not prove presence");
++        detection.update(&config, &entries, Some(&shifter_reading(&[2])));
++        assert!(!detection.detected(), "a transient single sample is not enough");
++        detection.update(&config, &entries, Some(&shifter_reading(&[3])));
++        assert!(!detection.detected(), "different gates must not count as stable");
++        detection.update(&config, &entries, Some(&shifter_reading(&[3])));
++        assert!(detection.detected(), "physical activity is detected with H disabled");
++        observe_twice(&mut detection, &config, &entries, &shifter_reading(&[]));
++        assert!(detection.detected(), "returning to neutral keeps the evidence");
++        config.shifter.enabled = true;
++        config.shifter.manual_clutch = true;
++        detection.update(&config, &entries, None);
++        assert!(detection.detected(), "changing options or leaving the page does not unplug the shifter");
++        config.shifter.enabled = false;
++        detection.update(&config, &entries, None);
++        assert!(detection.detected());
++        detection.reset();
++        observe_twice(&mut detection, &config, &entries, &shifter_reading(&[]));
++        assert!(!detection.detected(), "a new SDL session needs fresh evidence");
++    }
++
++    #[test]
++    fn ambiguous_and_missing_inputs_cannot_confirm_a_shifter() {
++        let mut detection = ShifterDetection::default();
++        let mut config = shifter_config();
++        let entries = setup();
++        observe_twice(&mut detection, &config, &entries, &shifter_reading(&[0, 1]));
++        assert!(!detection.detected());
++        observe_twice(&mut detection, &config, &entries, &shifter_reading(&[0]));
++        observe_twice(&mut detection, &config, &entries, &shifter_reading(&[0, 1]));
++        assert!(detection.detected(), "an ambiguous transition does not erase prior physical evidence");
++        let mut incomplete = shifter_reading(&[0]);
++        incomplete[0].buttons.truncate(6);
++        detection.update(&config, &entries, Some(&incomplete));
++        assert!(!detection.detected(), "all mapped inputs must be readable");
++        observe_twice(&mut detection, &config, &entries, &shifter_reading(&[0]));
++        detection.update(&config, &entries, Some(&[]));
++        assert!(!detection.detected(), "missing readings cannot retain a confirmation");
++        config.shifter.bindings.insert("reverse".into(), String::new());
++        observe_twice(&mut detection, &config, &entries, &shifter_reading(&[0]));
++        assert!(!detection.detected(), "an incomplete mapping cannot confirm");
++    }
++
++    #[test]
++    fn shifter_mapping_and_device_changes_invalidate_evidence_without_live_readings() {
++        let mut detection = ShifterDetection::default();
++        let mut config = shifter_config();
++        let mut entries = setup();
++        observe_twice(&mut detection, &config, &entries, &shifter_reading(&[0]));
++        config.shifter.bindings.insert("gear_1".into(), "btn:7".into());
++        detection.update(&config, &entries, None);
++        assert!(!detection.detected());
++        config = shifter_config();
++        observe_twice(&mut detection, &config, &entries, &shifter_reading(&[0]));
++        entries.retain(|entry| entry.id != 5);
++        detection.update(&config, &entries, None);
++        assert!(!detection.detected(), "device removal is checked outside the live view");
++        entries.push(entry(8, "Logitech G27", G27, true, false));
++        let mut reconnected = shifter_reading(&[]);
++        reconnected[0].id = 8;
++        observe_twice(&mut detection, &config, &entries, &reconnected);
++        assert!(!detection.detected(), "same GUID on a new instance needs fresh activity");
++        reconnected[0].buttons[6] = true;
++        observe_twice(&mut detection, &config, &entries, &reconnected);
++        assert!(detection.detected(), "reverse is also a valid physical position");
++        entries.push(entry(9, "Logitech G27", G27, true, false));
++        detection.update(&config, &entries, None);
++        assert!(!detection.detected(), "ambiguous primary identity invalidates the evidence");
++    }
++
++    #[test]
++    fn shifter_detection_resolves_auxiliary_devices_and_rejects_aliases() {
++        let mut detection = ShifterDetection::default();
++        let mut config = shifter_config();
++        let mut entries = setup();
++        for value in config.shifter.bindings.values_mut() {
++            *value = format!("dev:{PEDALS}:{value}");
++        }
++        let mut readings = shifter_reading(&[0]);
++        readings[0].id = 7;
++        readings[0].guid = PEDALS.into();
++        observe_twice(&mut detection, &config, &entries, &readings);
++        assert!(detection.detected(), "a dedicated shifter can supply all mapped inputs");
++        entries.push(entry(10, "Duplicate auxiliary", PEDALS, false, false));
++        detection.update(&config, &entries, None);
++        assert!(!detection.detected(), "a duplicated auxiliary GUID cannot be resolved");
++        entries = setup();
++        config = shifter_config();
++        config.shifter.bindings.insert("reverse".into(), format!("dev:{G27}:btn:0"));
++        observe_twice(&mut detection, &config, &entries, &shifter_reading(&[0]));
++        assert!(!detection.detected(), "plain and qualified aliases cannot fake distinct positions");
++    }
++
++    #[test]
++    fn shifter_detection_supports_digital_axis_and_hat_mappings() {
++        let mut detection = ShifterDetection::default();
++        let mut config = shifter_config();
++        let entries = setup();
++        config.shifter.bindings.insert("gear_1".into(), "axis:0+".into());
++        config.shifter.bindings.insert("gear_2".into(), "axis:0-".into());
++        config.shifter.bindings.insert("reverse".into(), "hat:0:up".into());
++        let mut readings = shifter_reading(&[]);
++        readings[0].axes = vec![16384];
++        readings[0].hats = vec![0];
++        observe_twice(&mut detection, &config, &entries, &readings);
++        assert!(!detection.detected(), "the threshold itself is not pressed");
++        readings[0].axes[0] = 16385;
++        observe_twice(&mut detection, &config, &entries, &readings);
++        assert!(detection.detected());
++        detection.reset();
++        readings[0].axes[0] = -16385;
++        observe_twice(&mut detection, &config, &entries, &readings);
++        assert!(detection.detected());
++        detection.reset();
++        readings[0].axes[0] = 0;
++        readings[0].hats[0] = 1;
++        observe_twice(&mut detection, &config, &entries, &readings);
++        assert!(detection.detected());
++        config.shifter.bindings.insert("gear_1".into(), "axis:0".into());
++        observe_twice(&mut detection, &config, &entries, &readings);
++        assert!(!detection.detected(), "a bare analog axis cannot map a gear");
++    }
++
+     #[test]
+     fn the_primary_is_the_configured_guid_else_the_first_wheel() {
+         let entries = setup();
+@@ -202,6 +452,7 @@ mod tests {
+             configured_guid: "",
+             game_running: false,
+             watching: true,
++            shifter_detected: false,
+         });
+         let devices = status["devices"].as_array().unwrap();
+         assert_eq!(devices.len(), 2, "the gamepad belongs to the Controls page");
+diff --git a/launcher/crates/gt4l-tauri/ui/css/app.css b/launcher/crates/gt4l-tauri/ui/css/app.css
+index f1a144d5..4756c2a8 100644
+--- a/launcher/crates/gt4l-tauri/ui/css/app.css
++++ b/launcher/crates/gt4l-tauri/ui/css/app.css
+@@ -650,6 +650,9 @@ body.input-pad .selector:focus .selector-arrow { color: var(--white); }
+ .content.is-controls { display: flex; flex-direction: column; overflow: hidden; padding: 26px 32px 12px 40px; }
+ .cx-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; flex: none; }
+ .cx-head-right { display: flex; align-items: center; gap: 14px; min-width: 0; }
++/* Keep both Wheel status chips together, including the H setting at short window heights. */
++.is-wheel .cx-head-right { flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
++.is-wheel .wh-shifter-status .cx-status-sub { display: block; }
+ .cx-title .note { display: flex; align-items: center; gap: 8px; margin: 2px 0 0; }
+ .cx-status {
+   display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 6px 18px 6px 16px; min-width: 0; max-width: 340px;
+diff --git a/launcher/crates/gt4l-tauri/ui/dev/focus-check.js b/launcher/crates/gt4l-tauri/ui/dev/focus-check.js
+index 319149ba..5302124c 100644
+--- a/launcher/crates/gt4l-tauri/ui/dev/focus-check.js
++++ b/launcher/crates/gt4l-tauri/ui/dev/focus-check.js
+@@ -2207,6 +2207,67 @@
+     delete GT4.devWheelLive;
+   }
+ 
++  // Detection comes from the service; the option state comes from wheel.toml, and neither implies the other.
++  async function shifterStatusChecks() {
++    var detected = false, paused = false, disconnected = false;
++    GT4.devWheelStatus = function (status) {
++      status.shifter = { detected: detected };
++      status.game_running = paused;
++      if (disconnected) { status.devices = []; status.primary = null; status.shifter.detected = false; }
++      return status;
++    };
++    await setHash("#/settings/wheel");
++    await wait(250);
++    function badge() { return document.querySelector(".wh-shifter-status"); }
++    function name() { return badge().querySelector(".cx-status-name").textContent; }
++    function sub() { return badge().querySelector(".cx-status-sub").textContent; }
++    check("the Wheel header has separate wheel and shifter chips", document.querySelectorAll(".cx-head-right > .cx-status").length === 2, "chip count");
++    check("a neutral initial shifter is unconfirmed with H disabled", name() === T("wheel.shifter.not_confirmed") && sub() === T("wheel.shifter.h_disabled") && !badge().classList.contains("is-on"), badge().textContent);
++    check("the shifter tooltip explains how to confirm it and the base limitation", badge().title === T("wheel.shifter.detection_help"), badge().title);
++    var positions = GT4.wheelModel.SHIFTER_POSITIONS;
++    for (var index = 0; index < positions.length; index += 1) {
++      await GT4.backend.call("assign_wheel_binding", { target: "shifter." + positions[index], source: "btn:" + (index + 8), add: false });
++    }
++    await setHash("#/settings/graphics");
++    await setHash("#/settings/wheel");
++    await wait(250);
++    detected = true;
++    await wait(150);
++    check("physical detection can be green while H stays disabled", name() === T("wheel.shifter.detected") && sub() === T("wheel.shifter.h_disabled") && badge().classList.contains("is-on"), badge().textContent);
++    var toggle = selectorNode("wheel-shifter-enabled");
++    pointerClick(toggle.querySelectorAll(".selector-arrow")[1]);
++    await wait(200);
++    check("enabling H updates the chip immediately without losing detection", name() === T("wheel.shifter.detected") && sub() === T("wheel.shifter.h_enabled"), badge().textContent);
++    var focused = document.activeElement;
++    detected = false;
++    await wait(150);
++    check("loss of detection keeps the H setting and keyboard focus", name() === T("wheel.shifter.not_confirmed") && sub() === T("wheel.shifter.h_enabled") && document.activeElement === focused, badge().textContent);
++    detected = true;
++    paused = true;
++    await wait(150);
++    check("game ownership pauses detection without claiming disconnection", name() === T("wheel.shifter.detection_paused") && sub() === T("wheel.shifter.h_enabled") && !badge().classList.contains("is-on"), badge().textContent);
++    // Re-enter while paused: the initial config view now also carries game_running=true.
++    await setHash("#/settings/graphics");
++    await setHash("#/settings/wheel");
++    await wait(200);
++    paused = false;
++    await wait(150);
++    check("a Wheel view loaded during the game resumes after it exits", name() === T("wheel.shifter.detected") && badge().classList.contains("is-on"), badge().textContent);
++    disconnected = true;
++    await wait(150);
++    check("a disconnected device clears green detection without switching off H", name() === T("wheel.shifter.not_confirmed") && sub() === T("wheel.shifter.h_enabled") && !badge().classList.contains("is-on"), badge().textContent);
++    disconnected = false;
++    detected = true;
++    await wait(150);
++    toggle = selectorNode("wheel-shifter-enabled");
++    pointerClick(toggle.querySelectorAll(".selector-arrow")[0]);
++    await wait(200);
++    check("disabling H keeps independent shifter detection", name() === T("wheel.shifter.detected") && sub() === T("wheel.shifter.h_disabled"), badge().textContent);
++    check("the shifter status exposes both facts to assistive technology", badge().getAttribute("aria-label") === name() + ". " + sub(), badge().getAttribute("aria-label"));
++    delete GT4.devWheelStatus;
++    await GT4.backend.call("reset_wheel_config");
++  }
++
+   // TASK-199 (owner, 2026-11-06: the next row's text showed through an open info card). A Settings row's entrance
+   // animation leaves a transform on the row, which makes every row its own stacking context: the card of a row could
+   // never paint above the rows after it. The card is now drawn in one layer on the body (.popover-layer, ui.js), so an
+@@ -2425,6 +2486,7 @@
+       await advancedSectionChecks();
+       await controlsChecks();
+       await wheelChecks();
++      await shifterStatusChecks();
+       // The pointer rule of the option rows, after the wheel page's own checks (a wheel setting written here clears the
+       // mock's "preset applied by itself" notice those checks read).
+       await optionPointerChecks();
+diff --git a/launcher/crates/gt4l-tauri/ui/dev/mock-data.js b/launcher/crates/gt4l-tauri/ui/dev/mock-data.js
+index d3e099c5..81b66a49 100644
+--- a/launcher/crates/gt4l-tauri/ui/dev/mock-data.js
++++ b/launcher/crates/gt4l-tauri/ui/dev/mock-data.js
+@@ -1152,6 +1152,7 @@
+       steering: { source: "", rotation_degrees: 900, invert: false },
+       throttle: wheelPedal("", 0.02, 0.98), brake: wheelPedal("", 0.02, 0.98),
+       handbrake: wheelPedal("", 0.05, 0.95), clutch: wheelPedal("", 0.05, 0.95),
++      shifter: { enabled: false, manual_clutch: false, bindings: { gear_1: "", gear_2: "", gear_3: "", gear_4: "", gear_5: "", gear_6: "", reverse: "" } },
+       ffb: { enabled: true, strength: 1, damper: 0.0, invert: false, centering_spring: false },
+       buttons: { dpad_up: [], dpad_right: [], dpad_down: [], dpad_left: [], cross: [], circle: [], square: [], triangle: [],
+         l1: [], r1: [], l2: [], r2: [], l3: [], r3: [], select: [], start: [] }
+@@ -1239,10 +1240,11 @@
+     devices.forEach(function (device) {
+       device.role = device.id === primaryId ? "wheel" : device.name.toLowerCase().indexOf("pedal") >= 0 ? "auxiliary" : "other_wheel";
+     });
+-    return { available: true, error: "", game_running: gameRunning, watching: wheelWatching, primary: primaryId,
++    var status = { available: true, error: "", game_running: gameRunning, watching: wheelWatching, primary: primaryId, shifter: { detected: false },
+       configured: wheelConfig.device_guid,
+       configured_connected: !!wheelConfig.device_guid && devices.some(function (device) { return device.guid === wheelConfig.device_guid; }),
+       devices: devices };
++    return root.GT4.devWheelStatus ? root.GT4.devWheelStatus(status) : status;
+   }
+   // TASK-189: a wheel the launcher ships a preset for (the G27) starts from it when the player has no mapping of their
+   // own; `?wheelpreset=0` shows the rule switched off (the unassigned case).
+@@ -1272,6 +1274,7 @@
+   }
+   function wheelView(taken) {
+     wheelAutoPreset();
++    var status = wheelStatus();
+     return {
+       config: JSON.parse(JSON.stringify(wheelConfig)),
+       applied_preset: wheelApplied || null,
+@@ -1281,9 +1284,9 @@
+       curves: ["linear", "quadratic", "cubic"],
+       file: { state: wheelFileState, detail: wheelFileState === "refused" ? "line 3: mode must be \"dfp\"" : wheelFileState === "migrated" ? "a 1.2.x wheel file (no mode)" : "",
+         exists: wheelFileState !== "missing", locked: wheelFileState === "newer" },
+-      status: wheelStatus(),
++      status: status,
+       presets: wheelPresets.map(function (preset) { return { name: preset.name, device_name: preset.device_name, preset: preset.preset, problem: preset.problem }; }),
+-      game_running: gameRunning,
++      game_running: status.game_running,
+       taken_from: taken || []
+     };
+   }
+@@ -1330,7 +1333,11 @@
+         throw new Error("expected \"off\" or \"game\" for " + key);
+       }
+     }
++    if (key === "shifter.enabled" && value && !Object.keys(wheelConfig.shifter.bindings).every(function (position) { return !!wheelConfig.shifter.bindings[position]; })) {
++      throw new Error("Map all shifter positions first.");
++    }
+     section[parts[1]] = value;
++    if (key === "shifter.enabled" && !value) { wheelConfig.shifter.manual_clutch = false; }
+     if (parts[1] === "deadzone" && section.saturation <= section.deadzone + 0.05) {
+       section.saturation = Math.min(1, Math.round((section.deadzone + 0.06) * 1000) / 1000);
+     }
+@@ -1348,6 +1355,9 @@
+       if (mode) {
+         wheelConfig[target].mode = mode;
+       }
++    } else if (target.indexOf("shifter.") === 0 && Object.prototype.hasOwnProperty.call(wheelConfig.shifter.bindings, target.slice(8))) {
++      wheelConfig.shifter.bindings[target.slice(8)] = source;
++      if (!source) { wheelConfig.shifter.enabled = false; wheelConfig.shifter.manual_clutch = false; }
+     } else if (Object.prototype.hasOwnProperty.call(wheelConfig.buttons, target)) {
+       Object.keys(wheelConfig.buttons).forEach(function (slot) {
+         if (slot !== target && wheelConfig.buttons[slot].indexOf(source) >= 0) {
+diff --git a/launcher/crates/gt4l-tauri/ui/js/pages/wheel.js b/launcher/crates/gt4l-tauri/ui/js/pages/wheel.js
+index 3af5b54a..8e0140c2 100644
+--- a/launcher/crates/gt4l-tauri/ui/js/pages/wheel.js
++++ b/launcher/crates/gt4l-tauri/ui/js/pages/wheel.js
+@@ -120,6 +120,14 @@
+       h("span", { class: "dot", "aria-hidden": "true" }),
+       h("span", { class: "cx-status-text" }, [statusName, statusSub])
+     ]);
++    var shifterBadgeName = h("span", { class: "cx-status-name" });
++    var shifterBadgeSub = h("span", { class: "cx-status-sub" });
++    var shifterBadge = h("div", {
++      class: "cx-status wh-shifter-status", role: "status", title: t("wheel.shifter.detection_help")
++    }, [
++      h("span", { class: "dot", "aria-hidden": "true" }),
++      h("span", { class: "cx-status-text" }, [shifterBadgeName, shifterBadgeSub])
++    ]);
+     var info = h("button", {
+       class: "info",
+       type: "button",
+@@ -132,7 +140,7 @@
+         h("h1", { text: t("wheel.title") }),
+         h("p", { class: "note" }, [h("span", { text: t("wheel.saves_at_once") }), info])
+       ]),
+-      h("div", { class: "cx-head-right" }, [status])
++      h("div", { class: "cx-head-right" }, [status, shifterBadge])
+     ]));
+ 
+     // TASK-189: the wheel in the game is no longer a switch on this page (Play plugs the virtual Driving Force Pro in
+@@ -308,7 +316,17 @@
+       setupButton.disabled = locked();
+     }
+ 
++    function paintShifterBadge() {
++      var detected = !gameRunning() && !!(state.status && state.status.available && state.status.shifter && state.status.shifter.detected);
++      var enabled = !!(config() && config().shifter && config().shifter.enabled);
++      shifterBadge.classList.toggle("is-on", detected);
++      shifterBadgeName.textContent = t(gameRunning() ? "wheel.shifter.detection_paused" : detected ? "wheel.shifter.detected" : "wheel.shifter.not_confirmed");
++      shifterBadgeSub.textContent = t(enabled ? "wheel.shifter.h_enabled" : "wheel.shifter.h_disabled");
++      shifterBadge.setAttribute("aria-label", shifterBadgeName.textContent + ". " + shifterBadgeSub.textContent);
++    }
++
+     function paintStatus() {
++      paintShifterBadge();
+       var device = M.mainDevice(state.status);
+       var connected = !!device && state.status && state.status.primary === device.id;
+       status.classList.toggle("is-on", connected);
+@@ -632,7 +650,12 @@
+     // ---- live ---------------------------------------------------------------------------------------------------------
+     GT4.backend.listen("wheel-status", function (payload) {
+       if (drawing.svg.isConnected && payload) {
++        var wasRunning = gameRunning();
+         state.status = payload;
++        // A view loaded while the game ran must also resume when the service reports its exit.
++        if (state.view && typeof payload.game_running === "boolean") {
++          state.view.game_running = payload.game_running;
++        }
+         if (!payload.devices || !payload.devices.length) {
+           state.live = [];
+         }
+@@ -640,6 +663,10 @@
+         paintDevice();
+         paintBindState();
+         paintTestState();
++        if (wasRunning !== gameRunning()) {
++          var active = document.activeElement;
++          paintShifter(shifterToggle.contains(active) ? active.getAttribute("data-setting") : null);
++        }
+       }
+     });
+     GT4.backend.listen("wheel-live", function (payload) {
+diff --git a/launcher/crates/gt4l-tauri/ui/locales/en-US.json b/launcher/crates/gt4l-tauri/ui/locales/en-US.json
+index 22aa36f4..8231bfdf 100644
+--- a/launcher/crates/gt4l-tauri/ui/locales/en-US.json
++++ b/launcher/crates/gt4l-tauri/ui/locales/en-US.json
+@@ -937,6 +937,12 @@
+   "rust.wheel.newer_file": "The wheel file was written by a newer GT4Recomp and is kept as it is. Update the launcher to change it.",
+   "rust.wheel.could_not_save": "The wheel settings could not be saved: {error}",
+   "rust.wheel.unknown_template": "There is no wheel template named {name}.",
++  "wheel.shifter.detected": "Shifter detected",
++  "wheel.shifter.not_confirmed": "Shifter not confirmed",
++  "wheel.shifter.detection_paused": "Shifter check paused",
++  "wheel.shifter.h_enabled": "H enabled",
++  "wheel.shifter.h_disabled": "H disabled",
++  "wheel.shifter.detection_help": "Move the shifter into a mapped gear to confirm detection, even with H disabled. Confirmation lasts until the device disconnects, the mapping changes or the game starts. A shifter connected through the wheel base cannot report unplugging separately from neutral.",
+   "wheel.shifter.title": "H-pattern shifting · Experimental",
+   "wheel.shifter.note": "Applies on the next Play. Select Manual transmission in GT4. Automatic clutch stays active unless manual clutch is enabled.",
+   "wheel.shifter.enable": "Enable H-pattern shifting",
+diff --git a/launcher/crates/gt4l-tauri/ui/locales/pt-BR.json b/launcher/crates/gt4l-tauri/ui/locales/pt-BR.json
+index 5ae4fe80..13a209e8 100644
+--- a/launcher/crates/gt4l-tauri/ui/locales/pt-BR.json
++++ b/launcher/crates/gt4l-tauri/ui/locales/pt-BR.json
+@@ -937,6 +937,12 @@
+   "rust.wheel.newer_file": "O arquivo do volante foi criado por um GT4Recomp mais novo e foi mantido como está. Atualize o launcher para mudá-lo.",
+   "rust.wheel.could_not_save": "Não foi possível salvar as configurações do volante: {error}",
+   "rust.wheel.unknown_template": "Não existe modelo de volante chamado {name}.",
++  "wheel.shifter.detected": "Câmbio detectado",
++  "wheel.shifter.not_confirmed": "Câmbio não confirmado",
++  "wheel.shifter.detection_paused": "Detecção pausada",
++  "wheel.shifter.h_enabled": "Câmbio H ativado",
++  "wheel.shifter.h_disabled": "Câmbio H desativado",
++  "wheel.shifter.detection_help": "Engate uma marcha mapeada para confirmar a detecção, mesmo com o câmbio H desativado. A confirmação dura até o dispositivo desconectar, o mapeamento mudar ou o jogo iniciar. Um câmbio conectado à base do volante não informa sua desconexão separadamente do ponto morto.",
+   "wheel.shifter.title": "Câmbio em H · Experimental",
+   "wheel.shifter.note": "Vale no próximo Play. Selecione transmissão Manual no GT4. A embreagem continua automática até ativar a opção manual.",
+   "wheel.shifter.enable": "Ativar câmbio em H",

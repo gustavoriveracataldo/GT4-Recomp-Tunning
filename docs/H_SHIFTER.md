@@ -40,6 +40,18 @@ El contenedor de repetición y el formato de partida permanecen nativos; un ejec
 pero carece de la interpretación H necesaria. Los **fantasmas de una vuelta todavía no tienen soporte H validado**:
 utilizan otro grabador. Su fidelidad no queda cubierta por esta corrección.
 
+## Estado de la palanca en Wheel
+
+El encabezado muestra dos chips independientes: el volante conectado y el estado de la palanca.
+**Shifter detected** confirma dos lecturas consecutivas de una marcha asignada, incluso con H desactivado;
+**H enabled** o **H disabled** refleja la opción guardada en Wheel. El punto muerto inicial muestra
+**Shifter not confirmed**: introduce una marcha para confirmar la detección. Volver a neutral conserva esa evidencia.
+
+La confirmación se reinicia al desconectar un dispositivo referenciado, cambiar las asignaciones o reiniciar SDL.
+Mientras el juego utiliza el volante, aparece **Shifter check paused**. En una palanca conectada a la base del G29,
+retirar solo el cable de la palanca puede producir la misma lectura que neutral: el chip confirma actividad observada,
+no una señal independiente de presencia física. Su tooltip explica esta limitación.
+
 ## Implementación
 
 El trabajo de investigación de [luanantony en PR #255](https://github.com/moesuito/gt4-staticrecomp/pull/255), commit

@@ -35,6 +35,10 @@
       {
         "path": "patches/gt4/0008-tuning-0_2-launcher-home.patch",
         "sha256": "9d97555546fc52d621054f7ee208a1926d65abe98c46175a19b81ef61552cbe3"
+      },
+      {
+        "path": "patches/gt4/0009-shifter-status-chip.patch",
+        "sha256": "c883a1d4d3c5c0b87461e8c74ef5ecd9dd79ecde68426d85fcaf82d2d11b618b"
       }
     ]
   },
