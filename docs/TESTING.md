@@ -321,5 +321,27 @@ son idénticas al candidato Peugeot aceptado. No se recompila ni se sustituye su
   instalación, noticias, créditos y navegación. Los modelos JS existentes conservan 277 comprobaciones por idioma.
 - Las 1.031 claves de idioma y sus marcadores coinciden. Pasaron los seis contratos Rust de comandos, eventos y permisos,
   las 29 pruebas Python de la receta y la compilación Release del launcher.
-- Los catorce parches fijados se aplican en limpio y reproducen el árbol comprobado. Las acciones de publicar sala
-  y buscar carrera permanecen desactivadas: las pruebas no demuestran conectividad ni carreras entre equipos.
+- Los catorce parches fijados se aplicaron en limpio y reprodujeron ese árbol. En aquella primera interfaz, publicar
+  sala y buscar carrera permanecían desactivados; no demostraba conectividad ni carreras entre equipos.
+
+### Online mundial: directorio, cola y clasificación
+
+La revisión de la misma interfaz separa el límite de seis participantes por sala/carrera del alcance mundial.
+El directorio y la clasificación admiten múltiples páginas; el ranking no representa seis puestos de una sola carrera.
+
+- WebKit: 107 comprobaciones por idioma, en en-US y pt-BR. Incluyen nueve salas independientes, clasificación de
+  más de veinte pilotos, búsqueda por nombre y paginación, crear/entrar/invitar mediante un adaptador de prueba,
+  rechazo de salas llenas/privadas/en carrera y capacidad máxima de seis por sala.
+- La cola conserva perfil y estado al cambiar de sección o volver a Home. Solo acepta una partida válida del servicio;
+  no expira ni inventa rivales por tiempo transcurrido. Se prueban cancelación, respuestas tardías, reconexión fuera
+  de Online y rechazo de siete participantes. En producción espera al servicio, todavía ausente.
+- Las regresiones asíncronas comprueban doble envío, respuesta que llega tras abrir otro diálogo y recuperación de
+  Join tras una operación fallida y un cambio de página. Una sala activa ofrece invitar/salir, no crear otra mediante Edit.
+- Capturas de portada, directorio, perfil, espera Ranked, clasificación y diálogo de sala a 1280×720 y 960×600;
+  regresión de portada: 51/51 en inglés y 58/58 en portugués. Pasan 277 comprobaciones de modelos JS por idioma,
+  con 1.085 claves de traducción y marcadores coincidentes.
+- Pasan los seis contratos Rust y las 29 pruebas Python. Los catorce parches reproducen exactamente el árbol probado.
+  Las fuentes del juego y del generador AOT siguen idénticas al Peugeot aceptado; no se recompila el juego.
+
+Esto valida la interfaz y su contrato con datos de prueba, no carreras entre equipos ni una infraestructura mundial.
+La [documentación Online](ONLINE.md) describe el servicio y la integración del juego todavía pendientes.
