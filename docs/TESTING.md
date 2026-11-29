@@ -306,4 +306,5 @@ No cambia el formato de partida ni añade inserciones AOT.
   siguen inactivos. El caso de versión desconocida usa ahora 255, sin confundirla con V5 ya admitida.
 - El codec original pasó 10.538 comprobaciones sobre 1.754 cuadros. Los recorridos completos pasaron 397 cuadros
   cada uno en V1, V3, V4, V5 y V6, conservando marcha, embrague, escritor, fricción, RPM y HUD con ajustes apagados.
-- El usuario todavía debe probar B-12 y una repetición nueva. Esto no certifica las familias 4WD restantes.
+- El usuario confirmó «Funciona todo bien» tras las pruebas solicitadas de B-12 y su repetición nueva.
+  Esto no certifica las familias 4WD restantes.

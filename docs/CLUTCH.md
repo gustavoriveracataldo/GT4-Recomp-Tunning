@@ -153,4 +153,5 @@ el reparto y la integración nativos; no reutiliza la ley de acoplamiento del R3
 Se comparó con las funciones originales en 81.708 casos privados, con 735.372 comprobaciones sin fallos:
 velocidades y pares de ejes, motor, velocidad de transmisión y bloqueo coincidieron bit a bit. Incluyó
 los vecinos del umbral de desacople, ganancia unitaria, par cero y negativo, reversa, bloqueo, cargas y
-parada. La prueba de conducción de B-12 y una repetición nueva siguen pendientes.
+parada. El usuario confirmó «Funciona todo bien» después de las pruebas solicitadas de B-12
+y su repetición nueva. Esa aceptación cubre el Peugeot medido.
