@@ -38,14 +38,20 @@ El launcher rechaza un embrague manual sin eje analógico válido.
 
 ## Alcance y límites
 
-La primera implementación admite los coches con disposición interna FR o FF, modelo de motor 0 y configuración
-de ruedas 0: cuatro ruedas, dos por eje. Comprueba esos datos antes de intervenir; las demás configuraciones ceden
-al control original. La tracción integral y otras geometrías no están admitidas por el embrague manual.
-La medición del Skyline GT-R R34 en Arcade Single Race confirmó una disposición 4WD de tipo interno 5;
-no equivale a la ruta FR. Con Manual clutch activado se conserva el control original, incluidas las marchas.
-Para usar la palanca H con ese coche, desactiva Manual clutch y conserva el embrague automático nativo.
-El código del parche 0010 amplía los modos de entrada a licencias y Arcade Time Trial, manteniendo estos límites físicos.
-La identificación del jugador conserva el alcance `RaceSinglePlayer` del modo H; no se extiende a todos los modos.
+La implementación FR/FF admite modelo de motor 0 y configuración de ruedas 0: cuatro ruedas, dos por eje.
+El parche 0011 añade el sistema 4WD de tipo interno 5 medido en el Skyline GT-R R34: eje primario trasero,
+acoplamiento central dependiente de velocidades, variante interna 0 y límite central 0. Comprueba además ambos
+ejes activos, inercias válidas y la geometría original. Otras disposiciones 4WD o preparaciones con un diferencial
+central distinto conservan el control original; este soporte no certifica todos los coches 4WD.
+El parche 0010 identifica también las entradas de Arcade Time Trial y licencias, además de GT Mode y Arcade Single Race.
+
+El predictor 4WD considera velocidades, cargas e inercias de ambos ejes, la reducción del acoplamiento al girar,
+la apertura del centro al retener y los bloqueos y límites originales. Calcula un par de embrague acotado por el
+pedal y lo entrega a GT4: el juego conserva la distribución de fuerza y la integración de ambos ejes.
+No se suman las inercias indiscriminadamente ni se impone un reparto fijo de 50/50. La búsqueda del par comprueba
+sus candidatos antes de aceptarlos para evitar sobrepasar la sincronización al cambiar de rama del bloqueo central.
+El predictor usa la misma aritmética de PS2 que el runtime; una decisión de bloqueo no depende del redondeo del host.
+La aritmética FR/FF anterior permanece sin cambios.
 
 El par de fricción usa la relación firmada de la marcha, ambas inercias y la carga del eje motriz del juego.
 Su capacidad actual tiene un piso nominal de dos veces el pico de la curva de par del coche. Conserva además la
@@ -69,7 +75,12 @@ de control nativo. La reproducción usa esos valores grabados aunque H y el embr
 volante conectado. Las repeticiones H versión 1 siguen usando el embrague automático anterior. Las manuales versión 2
 conservan exactamente su capacidad de fricción previa; no se les aplica el piso nominal de la versión 3.
 
-Una carrera nueva con embrague manual necesita un runtime compatible con `manual-clutch-replay-v3` para reproducir ese comportamiento.
+Las carreras FR/FF nuevas conservan el formato versión 3. El soporte 4WD del parche 0011 graba versión 4,
+que requiere `manual-clutch-awd-v1` y `manual-clutch-replay-v4`. Las versiones 2 y 3 grabadas antes con un coche 4WD
+continúan sin intervenir: aunque contenían datos de pedal, aquel runtime rechazaba su física. Aplicarles ahora el
+modelo nuevo cambiaría la conducción de esas repeticiones. La versión 4 tampoco activa física nueva en coches FR/FF.
+
+Una carrera nueva FR/FF con embrague manual necesita un runtime compatible con `manual-clutch-replay-v3` para reproducir ese comportamiento.
 No se cambia el contenedor nativo de la repetición ni el formato de la tarjeta. Un runtime anterior puede abrir el archivo,
 pero no reproducirá correctamente los controles nuevos. Las repeticiones H de antes del arreglo de registro no pueden
 recuperar las órdenes perdidas. Los fantasmas usan otro grabador y quedan fuera de la validación.
@@ -85,3 +96,18 @@ recuperar las órdenes perdidas. Los fantasmas usan otro grabador y quedan fuera
   en los ajustes de reproducción.
 
 Las pruebas de compilación, física aislada y codec se detallan en [TESTING](TESTING.md). No sustituyen esta conducción.
+
+
+## Verificación de la ampliación 4WD
+
+El 28 de noviembre de 2026 se comparó el predictor de producción con la función original de GT4 en 120.340 casos
+privados, con 842.380 comprobaciones sin fallos: velocidades y pares de ambos ejes, bloqueo central, velocidad del
+motor y residual motor/transmisión. La igualdad numérica fue exacta; algunas representaciones de cero difieren en signo.
+La prueba incluyó cargas asimétricas, reversa, par negativo, límites de bloqueo, marcadores de parada por rueda,
+atenuación y distintos pasos temporales. No demuestra por sí sola la conducción de todos los coches o configuraciones.
+Las pruebas del módulo comprueban también límites de par/pedal, versiones anteriores, capacidad V3 y reproducción V4.
+
+La prueba física posterior en Bazzite con Logitech G29 y Skyline GT-R R34 en Arcade Single Race/MT fue aceptada
+por el usuario: cambios H, embrague progresivo y respuesta del acelerador funcionan correctamente. Una repetición
+nueva conserva trayectoria y marchas. Esta aceptación corresponde a la configuración medida del R34; otras variantes
+4WD o modificaciones del diferencial central siguen fuera del alcance certificado.

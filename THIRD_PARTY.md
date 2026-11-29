@@ -11,6 +11,7 @@ ni código generado de Gran Turismo 4. Los compilados y descargas se mantienen l
 | Integración del launcher | Preparación local del programa dentro del flujo de ISO existente; parche `0003-native-launcher-local-build.patch` | MIT; conserva avisos y autoría del launcher upstream |
 | Integración y pruebas adicionales IOP | Cambios locales de esta receta | Bajo MIT, conservando avisos de los archivos originales |
 | Runtime donante | [snuri00/ps2-web-recomp](https://github.com/snuri00/ps2-web-recomp) | MIT para su código propio; sus dependencias mantienen sus avisos |
+| Aritmética del predictor 4WD | Adaptación de `runtime/include/ps2/fpu.hpp` del runtime donante fijado | MIT, Copyright © 2026 Samir Nuri; aviso completo conservado en `native/clutch_guest_float.hpp` dentro del parche |
 | SDL para G29 | [s8n/SDL-g29](https://github.com/s8n/SDL-g29), derivado de SDL | Zlib; copia en `LICENSES/SDL3-Zlib.txt` |
 | Parches SDL de esta receta | Inicialización de input G29 y parámetro de iteraciones FFB | Zlib, conservando los avisos SDL; se incluyen únicamente los diffs |
 | Runtime AppImage | [AppImage/type2-runtime](https://github.com/AppImage/type2-runtime), revisión fijada en `installer/runtime.lock.json` | MIT y avisos de sus bibliotecas; copia en `LICENSES/AppImage-runtime-MIT.txt` |

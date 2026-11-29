@@ -43,6 +43,10 @@
       {
         "path": "patches/gt4/0010-h-shifter-arcade-license-inputs.patch",
         "sha256": "b2de463dca1e6054662ecb0373f9f433848fa403273e11036aa6899e6fd92159"
+      },
+      {
+        "path": "patches/gt4/0011-r34-awd-manual-clutch.patch",
+        "sha256": "e4b47c01d5baf345c6a8ac28dad59767c667181e8e180c58dc443609e58fad64"
       }
     ]
   },

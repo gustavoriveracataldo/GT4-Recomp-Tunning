@@ -50,7 +50,7 @@ if stage=='build.py':
  shaders={}
  for name in ['upload','copy_read','copy_write','load_clut','display','raster','resolve','snapshot','decode']:
   path=directory/(name+'.spv');path.write_bytes(('fixture '+name).encode());shaders[path.name]=identity(path)
- receipt={'schema_version':1,'variant':'fixed','features':['direct-h-shifter-v1','direct-h-shifter-replay-v1','manual-clutch-v1','manual-clutch-replay-v3'],'binary':identity(binary),'core':identity(core),'elf':identity(elf),
+ receipt={'schema_version':1,'variant':'fixed','features':['direct-h-shifter-v1','direct-h-shifter-replay-v1','manual-clutch-v1','manual-clutch-replay-v3','manual-clutch-awd-v1','manual-clutch-replay-v4'],'binary':identity(binary),'core':identity(core),'elf':identity(elf),
           'iso':{**identity(iso),'mtime_ns':s.st_mtime_ns},'source':{'head':lock['gt4']['revision'],'locked_source':lock['gt4'],
           'lock_sha256':hashlib.sha256(json.dumps(lock,sort_keys=True).encode()).hexdigest()},'sdk':lock['sdk'],
           'shaders':{'directory':str(directory),'files':shaders}}
@@ -59,6 +59,7 @@ if stage=='build.py':
  if control.get('missing_replay'):receipt['features']=['direct-h-shifter-v1']
  if control.get('missing_manual_clutch'):receipt['features']=['direct-h-shifter-v1','direct-h-shifter-replay-v1']
  if control.get('missing_clutch_v3'):receipt['features']=['direct-h-shifter-v1','direct-h-shifter-replay-v1','manual-clutch-v1']
+ if control.get('missing_awd'):receipt['features']=['direct-h-shifter-v1','direct-h-shifter-replay-v1','manual-clutch-v1','manual-clutch-replay-v3']
  (work/'artifacts/fixed/build-receipt.json').write_text(json.dumps(receipt))
 '''
 
@@ -180,6 +181,12 @@ class RuntimePreparationTests(unittest.TestCase):
 
     def test_runtime_without_manual_clutch_never_becomes_active(self):
         (self.resources / "control.json").write_text(json.dumps({"missing_manual_clutch": True}))
+        with self.assertRaises(helper.BuildError):
+            self.builder().build()
+        self.assertFalse((self.data / "tuning-build/active-runtime.json").exists())
+
+    def test_runtime_without_awd_replay_support_never_becomes_active(self):
+        (self.resources / "control.json").write_text(json.dumps({"missing_awd": True}))
         with self.assertRaises(helper.BuildError):
             self.builder().build()
         self.assertFalse((self.data / "tuning-build/active-runtime.json").exists())
