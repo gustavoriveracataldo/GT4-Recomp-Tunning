@@ -289,3 +289,21 @@ media y diferencia de ambos ejes. No se añaden inserciones AOT ni cambia el for
   conservando marcha, pedal, escritor, par de fricción, RPM y HUD con las opciones apagadas al reproducir.
 - El usuario confirmó «Funciono todo» tras las pruebas solicitadas de B-11 y su repetición nueva.
   Después informó otro coche sin cambios en B-12; su transmisión sigue pendiente de identificar.
+
+
+### Peugeot 205 Turbo 16, licencia B-12: tipo 4WD 4
+
+La lectura en pista confirmó MT, control del jugador y tipo 4 con transferencia central no implementada.
+El predictor separado conserva su ley nativa; los cuatro headers de física anteriores permanecen idénticos.
+No cambia el formato de partida ni añade inserciones AOT.
+
+- Comparación privada con las funciones originales: 81.708 casos, 735.372 comprobaciones sin fallos;
+  velocidades y pares de ejes, motor, velocidad de transmisión y bloqueo idénticos bit a bit. Incluye
+  los vecinos del umbral, transferencia cero, límite fijo, ganancia unitaria, reversa, cargas y parada.
+- Pasaron `native_hshifter` (696.820 comprobaciones), `native_wheel` y las 36 comprobaciones de inactividad
+  de Spec II. Los casos nuevos comprueban los límites de pedal/deslizamiento y rechazo sin escrituras parciales.
+- Tipo 4 exige V6. La matriz V2–V6 conserva FR/FF V2/V3, R34 V4 y Celica V5; los antiguos paquetes del Peugeot
+  siguen inactivos. El caso de versión desconocida usa ahora 255, sin confundirla con V5 ya admitida.
+- El codec original pasó 10.538 comprobaciones sobre 1.754 cuadros. Los recorridos completos pasaron 397 cuadros
+  cada uno en V1, V3, V4, V5 y V6, conservando marcha, embrague, escritor, fricción, RPM y HUD con ajustes apagados.
+- El usuario todavía debe probar B-12 y una repetición nueva. Esto no certifica las familias 4WD restantes.

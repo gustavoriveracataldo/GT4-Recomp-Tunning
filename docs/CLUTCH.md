@@ -48,6 +48,11 @@ Su transmisión acopla el motor a la media de ambos ejes e integra por separado 
 conserva los límites originales de parada y amortiguación. Usa el coeficiente de inercia diferencial nativo,
 no una aproximación del sistema del R34. Requiere modelo y configuración de ruedas 0, variante 0,
 ambos ejes activos y parámetros finitos válidos.
+El parche 0013 añade el tipo interno 4 medido en el Peugeot 205 Turbo 16 de B-12: eje primario trasero,
+transferencia central proporcional al par al impulsar y límite fijo en retención. Conserva la prioridad
+original del control de desacople y del bloqueo central, incluido el caso de par cero. Requiere modelo y
+configuración 0, variante 0, eje primario trasero, ambos ejes activos y parámetros válidos. No certifica
+las familias 4WD restantes.
 El parche 0010 identifica también las entradas de Arcade Time Trial y licencias, además de GT Mode y Arcade Single Race.
 
 El predictor 4WD considera velocidades, cargas e inercias de ambos ejes, la reducción del acoplamiento al girar,
@@ -87,6 +92,9 @@ modelo nuevo cambiaría la conducción de esas repeticiones. La versión 4 tampo
 El tipo 3 del Celica usa versión 5, con `manual-clutch-center-v1` y `manual-clutch-replay-v5`.
 Solo se permiten FR/FF con V2/V3, tipo 5 con V4 y tipo 3 con V5. Los paquetes anteriores del Celica
 permanecen inactivos: aquel ejecutable no aplicó sus órdenes manuales y activarlas alteraría la repetición.
+El tipo 4 del Peugeot usa versión 6, con `manual-clutch-transfer-v1` y `manual-clutch-replay-v6`.
+Únicamente el par tipo 4/V6 aplica esa física. Sus versiones anteriores permanecen inactivas; los demás
+tipos conservan las versiones y el comportamiento documentados arriba.
 
 Una carrera nueva FR/FF con embrague manual necesita un runtime compatible con `manual-clutch-replay-v3` para reproducir ese comportamiento.
 No se cambia el contenedor nativo de la repetición ni el formato de la tarjeta. Un runtime anterior puede abrir el archivo,
@@ -133,4 +141,16 @@ y velocidad acoplada coincidieron bit a bit. Incluyó reversa, cargas asimétric
 variables y los límites de parada y de amortiguación de la diferencia. Los modelos FR/FF y R34 anteriores
 permanecen intactos. El usuario confirmó «Funciono todo» después de las pruebas solicitadas de conducción
 y repetición en B-11. Esa aceptación cubre el Celica medido; no certifica todas las transmisiones 4WD.
-Después informó un rechazo con otro coche en B-12, cuya variante todavía no se ha identificado.
+Después informó el mismo rechazo en B-12: la medición identificó el Peugeot 205 Turbo 16 como tipo 4.
+
+
+## Corrección del Peugeot en B-12
+
+La lectura en pista confirmó transmisión MT y entrada del jugador disponibles, con tipo interno 4.
+El rechazo procedía de una familia de transmisión todavía no implementada. El predictor nuevo conserva
+el reparto y la integración nativos; no reutiliza la ley de acoplamiento del R34 ni la del Celica.
+
+Se comparó con las funciones originales en 81.708 casos privados, con 735.372 comprobaciones sin fallos:
+velocidades y pares de ejes, motor, velocidad de transmisión y bloqueo coincidieron bit a bit. Incluyó
+los vecinos del umbral de desacople, ganancia unitaria, par cero y negativo, reversa, bloqueo, cargas y
+parada. La prueba de conducción de B-12 y una repetición nueva siguen pendientes.
