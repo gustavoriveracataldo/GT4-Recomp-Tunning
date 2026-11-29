@@ -47,6 +47,10 @@
       {
         "path": "patches/gt4/0011-r34-awd-manual-clutch.patch",
         "sha256": "e4b47c01d5baf345c6a8ac28dad59767c667181e8e180c58dc443609e58fad64"
+      },
+      {
+        "path": "patches/gt4/0012-celica-center-manual-clutch.patch",
+        "sha256": "3f4b31d89825acb7455423fa71977951dd30a083d1c26b2e64eb1e62f19c6267"
       }
     ]
   },

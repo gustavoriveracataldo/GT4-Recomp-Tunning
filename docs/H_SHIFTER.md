@@ -48,10 +48,12 @@ utilizan otro grabador. Su fidelidad no queda cubierta por esta corrección.
 
 El cambio H con embrague automático conserva la transmisión nativa de los coches 4WD. El parche 0011 amplía el
 embrague manual al sistema 4WD de tipo interno 5 medido en el Skyline GT-R R34, con sus comprobaciones de geometría
-y diferencial. Otras disposiciones 4WD siguen cediendo al control original con Manual clutch activado; en esos casos,
+y diferencial. El parche 0012 añade el tipo interno 3 del Celica GT-FOUR ST165, medido en B-11.
+Otras disposiciones 4WD siguen cediendo al control original con Manual clutch activado; en esos casos,
 desactiva Manual clutch antes de iniciar el juego para usar H con el embrague automático.
 La ampliación 4WD usa paquetes de repetición versión 4. Los FR/FF conservan versión 3 y las repeticiones 4WD anteriores
-mantienen su comportamiento. Consulta [CLUTCH](CLUTCH.md) para alcance, modelo y validación.
+mantienen su comportamiento. El Celica usa versión 5; las versiones anteriores de ese tipo siguen inactivas.
+Consulta [CLUTCH](CLUTCH.md) para alcance, modelo y validación.
 
 ## Estado de la palanca en Wheel
 
