@@ -51,6 +51,10 @@
       {
         "path": "patches/gt4/0012-celica-center-manual-clutch.patch",
         "sha256": "3f4b31d89825acb7455423fa71977951dd30a083d1c26b2e64eb1e62f19c6267"
+      },
+      {
+        "path": "patches/gt4/0013-peugeot-transfer-manual-clutch.patch",
+        "sha256": "13bba970080befdffb01f856e32ae3ccf4c68243414cef190facf37adbc0465e"
       }
     ]
   },

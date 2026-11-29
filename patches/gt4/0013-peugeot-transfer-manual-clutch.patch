@@ -1,0 +1,485 @@
+diff --git a/launcher/crates/gt4l-tauri/src/tuning_builder.rs b/launcher/crates/gt4l-tauri/src/tuning_builder.rs
+index 1a34ccce..534af41d 100644
+--- a/launcher/crates/gt4l-tauri/src/tuning_builder.rs
++++ b/launcher/crates/gt4l-tauri/src/tuning_builder.rs
+@@ -85,7 +85,7 @@ fn validate_program(game_dir: &Path, data_root: &Path) -> Result<PathBuf, String
+     ).map_err(|error| format!("runtime capabilities: {error}"))?;
+     if marker.get("schema_version").and_then(|value| value.as_u64()) != Some(1)
+         || !marker.get("features").and_then(|value| value.as_array())
+-            .is_some_and(|features| ["direct-h-shifter-v1", "manual-clutch-v1", "manual-clutch-awd-v1", "manual-clutch-replay-v4", "manual-clutch-center-v1", "manual-clutch-replay-v5"].iter()
++            .is_some_and(|features| ["direct-h-shifter-v1", "manual-clutch-v1", "manual-clutch-awd-v1", "manual-clutch-replay-v4", "manual-clutch-center-v1", "manual-clutch-replay-v5", "manual-clutch-transfer-v1", "manual-clutch-replay-v6"].iter()
+                 .all(|required| features.iter().any(|value| value.as_str() == Some(*required))))
+     {
+         return Err("the game must be prepared again before using the AWD manual-clutch launcher".into());
+@@ -244,7 +244,7 @@ mod tests {
+             fs::write(game.join("gt4"), b"fixture program").unwrap();
+             fs::set_permissions(game.join("gt4"), fs::Permissions::from_mode(0o755)).unwrap();
+             fs::write(game.join("lib/libSDL3.so.0"), b"fixture SDL").unwrap();
+-            fs::write(game.join("tunning-runtime.json"), br#"{"schema_version":1,"features":["direct-h-shifter-v1","manual-clutch-v1","manual-clutch-awd-v1","manual-clutch-replay-v4","manual-clutch-center-v1","manual-clutch-replay-v5"]}"#).unwrap();
++            fs::write(game.join("tunning-runtime.json"), br#"{"schema_version":1,"features":["direct-h-shifter-v1","manual-clutch-v1","manual-clutch-awd-v1","manual-clutch-replay-v4","manual-clutch-center-v1","manual-clutch-replay-v5","manual-clutch-transfer-v1","manual-clutch-replay-v6"]}"#).unwrap();
+             game
+         }
+     }
+@@ -282,6 +282,8 @@ mod tests {
+         assert!(!program_ready(Some(&game), &fixture.0), "the AWD launcher must reject a prior FR/FF-only runtime");
+         fs::write(game.join("tunning-runtime.json"), br#"{"schema_version":1,"features":["direct-h-shifter-v1","manual-clutch-v1","manual-clutch-awd-v1","manual-clutch-replay-v4"]}"#).unwrap();
+         assert!(!program_ready(Some(&game), &fixture.0), "the center-clutch launcher must reject an R34-only runtime");
++        fs::write(game.join("tunning-runtime.json"), br#"{"schema_version":1,"features":["direct-h-shifter-v1","manual-clutch-v1","manual-clutch-awd-v1","manual-clutch-replay-v4","manual-clutch-center-v1","manual-clutch-replay-v5"]}"#).unwrap();
++        assert!(!program_ready(Some(&game), &fixture.0), "the transfer-clutch launcher must reject a prior center-clutch runtime");
+         fs::remove_file(game.join("tunning-runtime.json")).unwrap();
+         assert!(!program_ready(Some(&game), &fixture.0));
+         fs::write(game.join("tunning-runtime.json"), br#"{"schema_version":1,"features":[]}"#).unwrap();
+diff --git a/launcher/crates/gt4l-tauri/ui/locales/en-US.json b/launcher/crates/gt4l-tauri/ui/locales/en-US.json
+index a29175ac..08fa6800 100644
+--- a/launcher/crates/gt4l-tauri/ui/locales/en-US.json
++++ b/launcher/crates/gt4l-tauri/ui/locales/en-US.json
+@@ -962,6 +962,6 @@
+   "wheel.shifter.status.ambiguous": "Conflicting positions: check the mapping.",
+   "wheel.shifter.status.neutral": "Selected position: N",
+   "wheel.shifter.manual_clutch": "Manual clutch",
+-  "wheel.shifter.manual_clutch_help": "Experimental for front- or rear-wheel drive and supported 4WD systems, including the Skyline R34 and Celica GT-FOUR ST165. Press Clutch fully to change gear; release gradually to engage. Neutral disconnects drive.",
++  "wheel.shifter.manual_clutch_help": "Experimental for front- or rear-wheel drive and supported 4WD systems, including the Skyline R34, Celica GT-FOUR ST165 and Peugeot 205 Turbo 16. Press Clutch fully to change gear; release gradually to engage. Neutral disconnects drive.",
+   "wheel.shifter.manual_clutch_map_first": "Enable H-pattern shifting and map Clutch to an analog axis first."
+ }
+diff --git a/launcher/crates/gt4l-tauri/ui/locales/pt-BR.json b/launcher/crates/gt4l-tauri/ui/locales/pt-BR.json
+index 4a106f68..7f9f8d12 100644
+--- a/launcher/crates/gt4l-tauri/ui/locales/pt-BR.json
++++ b/launcher/crates/gt4l-tauri/ui/locales/pt-BR.json
+@@ -962,6 +962,6 @@
+   "wheel.shifter.status.ambiguous": "Posições em conflito: confira o mapeamento.",
+   "wheel.shifter.status.neutral": "Posição selecionada: N",
+   "wheel.shifter.manual_clutch": "Embreagem manual",
+-  "wheel.shifter.manual_clutch_help": "Experimental para tração dianteira, traseira e sistemas 4WD compatíveis, incluindo o Skyline R34 e o Celica GT-FOUR ST165. Pise totalmente na Embreagem para trocar a marcha; solte aos poucos para acoplar. O ponto morto desacopla a transmissão.",
++  "wheel.shifter.manual_clutch_help": "Experimental para tração dianteira, traseira e sistemas 4WD compatíveis, incluindo o Skyline R34, o Celica GT-FOUR ST165 e o Peugeot 205 Turbo 16. Pise totalmente na Embreagem para trocar a marcha; solte aos poucos para acoplar. O ponto morto desacopla a transmissão.",
+   "wheel.shifter.manual_clutch_map_first": "Ative o câmbio em H e mapeie a Embreagem para um eixo analógico primeiro."
+ }
+diff --git a/native/hshifter.cpp b/native/hshifter.cpp
+index d7343d4a..38913280 100644
+--- a/native/hshifter.cpp
++++ b/native/hshifter.cpp
+@@ -1,6 +1,7 @@
+ #include "hshifter.hpp"
+ #include "awd_clutch.hpp"
+ #include "center_clutch.hpp"
++#include "transfer_clutch.hpp"
+
+ #include <array>
+ #include <bit>
+@@ -25,6 +26,7 @@ constexpr std::uint8_t kLegacyClutchReplayVersion = 2;
+ constexpr std::uint8_t kClutchReplayVersion = 3;
+ constexpr std::uint8_t kAwdClutchReplayVersion = 4;
+ constexpr std::uint8_t kCenterClutchReplayVersion = 5;
++constexpr std::uint8_t kTransferClutchReplayVersion = 6;
+ constexpr float kClutchCapacityMargin = 2.0f;
+ constexpr std::uint8_t kHasGate = 8, kHasClutch = 16;
+ constexpr std::uint8_t kShiftPedalThreshold = 204;
+@@ -460,21 +462,24 @@ bool nominal_clutch_capacity(const std::uint8_t *ram, std::size_t size,
+ bool manual_dynamics(const std::uint8_t *ram, std::size_t size,
+                      const Player &car, std::uint8_t gear, ClutchDynamics &out,
+                      AwdClutchDynamics *awd_out = nullptr,
+-                     CenterClutchDynamics *center_out = nullptr) {
++                     CenterClutchDynamics *center_out = nullptr,
++                     TransferClutchDynamics *transfer_out = nullptr) {
+   const std::uint64_t engine = car.engine, automobile = car.automobile;
+   std::uint8_t layout = 0, model = 0, configuration = 0;
+   if (!object(engine, 0x300u, size) ||
+-      !read(ram, size, engine + 0x234u, layout) || (layout > 1 && layout != 3 && layout != 5) ||
++      !read(ram, size, engine + 0x234u, layout) || (layout > 1 && layout != 3 && layout != 4 && layout != 5) ||
+       !read(ram, size, engine + 0x246u, model) || model != 0 ||
+       !read(ram, size, engine + 0x30u, configuration) || configuration != 0) return false;
+   const bool center = layout == 3;
+-  const bool awd = center || layout == 5;
++  const bool transfer = layout == 4;
++  const bool awd = center || transfer || layout == 5;
+   // Earlier manual packets were recorded for AWD even though their physics
+   // was rejected. They must remain inactive when replayed by a newer runtime.
+   const bool compatible = ((layout == 0 || layout == 1) &&
+       (g.packet_version == kLegacyClutchReplayVersion || g.packet_version == kClutchReplayVersion)) ||
+       (layout == 5 && g.packet_version == kAwdClutchReplayVersion) ||
+-      (center && g.packet_version == kCenterClutchReplayVersion);
++      (center && g.packet_version == kCenterClutchReplayVersion) ||
++      (transfer && g.packet_version == kTransferClutchReplayVersion);
+   if (!compatible) return false;
+   // 0x00359510 selects this immutable wheel configuration. The two ordinary
+   // layouts distribute torque to rear axle 1 (FR) or front axle 0 (FF).
+@@ -543,6 +548,32 @@ bool manual_dynamics(const std::uint8_t *ram, std::size_t size,
+     if (center_out) *center_out = dynamics;
+     return true;
+   }
++  if (transfer) {
++    TransferClutchDynamics dynamics{};
++    dynamics.clutch = out;
++    std::uint8_t alternate = 0, primary = 0, front_active = 0, rear_active = 0, locked = 0;
++    if (!read(ram, size, engine + 0x235u, alternate) || alternate != 0 ||
++        !read(ram, size, engine + 0x237u, primary) || primary != 1 ||
++        !read(ram, size, engine + 0x244u, front_active) || front_active == 0 ||
++        !read(ram, size, engine + 0x245u, rear_active) || rear_active == 0 ||
++        !read(ram, size, engine + 0x2F0u, dynamics.front_inertia) ||
++        !read(ram, size, automobile + 0x630u, dynamics.front_omega) ||
++        !read(ram, size, engine + 0x238u, dynamics.coupling_fraction) ||
++        !read(ram, size, engine + 0x23Cu, dynamics.transfer_limit) ||
++        !read(ram, size, automobile + 0x594u, dynamics.release_control) ||
++        !read(ram, size, automobile + 0x627u, locked)) return false;
++    dynamics.rear_omega = axle_omega;
++    dynamics.rear_inertia = out.axle_inertia;
++    dynamics.front_load = axle_loads[0];
++    dynamics.rear_load = axle_loads[1];
++    dynamics.center_locked = locked != 0;
++    dynamics.front_stop = stop[0] || stop[1];
++    dynamics.rear_stop = stop[2] || stop[3];
++    dynamics.any_stop = stop[0] || stop[1] || stop[2] || stop[3];
++    if (!valid_transfer_clutch(dynamics)) return false;
++    if (transfer_out) *transfer_out = dynamics;
++    return true;
++  }
+   std::uint8_t alternate = 0, primary = 0, front_active = 0, rear_active = 0, locked = 0, power_only = 0;
+   float limit = 0, gain = 0, steering = 0, threshold = 0, steering_scale = 0;
+   AwdClutchDynamics dynamics{};
+@@ -721,7 +752,7 @@ void record_control_packet(std::uint8_t *ram, std::size_t size, std::uint32_t in
+   const std::uint64_t metadata = packet + 16u + count;
+   std::uint8_t layout = 0;
+   if (!read(ram, size, std::uint64_t(car.engine) + 0x234u, layout)) return;
+-  const auto clutch_version = layout == 3 ? kCenterClutchReplayVersion :
++  const auto clutch_version = layout == 4 ? kTransferClutchReplayVersion : layout == 3 ? kCenterClutchReplayVersion :
+       layout == 5 ? kAwdClutchReplayVersion : kClutchReplayVersion;
+   std::memcpy(ram + metadata, kReplayMagic.data(), kReplayMagic.size());
+   write<std::uint8_t>(ram, metadata + 4u, manual ? clutch_version : kReplayVersion);
+@@ -775,7 +806,9 @@ void consume_control_packet(std::uint8_t *ram, std::size_t size, std::uint32_t i
+   const std::uint64_t metadata = packet + 16u + native_count;
+   if (std::memcmp(ram + metadata, kReplayMagic.data(), kReplayMagic.size()) != 0 ||
+       !read(ram, size, metadata + 4u, version) ||
+-      (manual ? version != kLegacyClutchReplayVersion && version != kClutchReplayVersion && version != kAwdClutchReplayVersion && version != kCenterClutchReplayVersion
++      (manual ? version != kLegacyClutchReplayVersion && version != kClutchReplayVersion &&
++                version != kAwdClutchReplayVersion && version != kCenterClutchReplayVersion &&
++                version != kTransferClutchReplayVersion
+               : version != kReplayVersion) ||
+       !read(ram, size, metadata + 5u, flags)) return;
+   bool has_gate = true, has_clutch = false;
+@@ -946,8 +979,9 @@ std::uint32_t clutch_torque(const std::uint8_t *ram, std::size_t size,
+   ClutchDynamics dynamics{};
+   AwdClutchDynamics awd{};
+   CenterClutchDynamics center{};
++  TransferClutchDynamics transfer{};
+   if (!read(ram, size, std::uint64_t(automobile) + 0x626u, state) || state != 2 ||
+-      !manual_dynamics(ram, size, car, car.gear, dynamics, &awd, &center)) return original;
++      !manual_dynamics(ram, size, car, car.gear, dynamics, &awd, &center, &transfer)) return original;
+   const float native_torque = std::bit_cast<float>(original);
+   if (!std::isfinite(native_torque)) return original;
+   dynamics.engine_torque = std::bit_cast<float>(engine_torque);
+@@ -955,7 +989,7 @@ std::uint32_t clutch_torque(const std::uint8_t *ram, std::size_t size,
+   dynamics.engagement = 1.0f - float(g.packet_pedal) / 255.0f;
+   dynamics.capacity = std::max(dynamics.capacity, std::abs(native_torque));
+   if (g.packet_version == kClutchReplayVersion || g.packet_version == kAwdClutchReplayVersion ||
+-      g.packet_version == kCenterClutchReplayVersion) {
++      g.packet_version == kCenterClutchReplayVersion || g.packet_version == kTransferClutchReplayVersion) {
+     float nominal = 0;
+     if (nominal_clutch_capacity(ram, size, car.engine, nominal))
+       dynamics.capacity = std::max(dynamics.capacity, nominal);
+@@ -965,6 +999,11 @@ std::uint32_t clutch_torque(const std::uint8_t *ram, std::size_t size,
+     const auto center_solution = solve_center_clutch(center);
+     return center_solution.valid ? std::bit_cast<std::uint32_t>(center_solution.torque) : original;
+   }
++  if (g.packet_version == kTransferClutchReplayVersion) {
++    transfer.clutch = dynamics;
++    const auto transfer_solution = solve_transfer_clutch(transfer);
++    return transfer_solution.valid ? std::bit_cast<std::uint32_t>(transfer_solution.torque) : original;
++  }
+   const auto solution = solve_clutch(dynamics);
+   if (g.packet_version == kAwdClutchReplayVersion) {
+     awd.clutch = dynamics;
+diff --git a/native/hshifter_fixture.cpp b/native/hshifter_fixture.cpp
+index 65911d24..a5b676ef 100644
+--- a/native/hshifter_fixture.cpp
++++ b/native/hshifter_fixture.cpp
+@@ -1,6 +1,7 @@
+ #include "hshifter.hpp"
+ #include "awd_clutch.hpp"
+ #include "center_clutch.hpp"
++#include "transfer_clutch.hpp"
+
+ #include <algorithm>
+ #include <array>
+@@ -201,6 +202,17 @@ struct Game {
+     put<float>(engine + 0x2FCu, 8.849558f);
+   }
+
++  void enable_transfer_clutch() {
++    enable_awd_clutch();
++    put<std::uint8_t>(engine + 0x234u, 4);
++    put<float>(engine + 0x238u, 0.349999964f);
++    put<float>(engine + 0x23Cu, 783.999939f);
++    put<std::uint8_t>(engine + 0x245u, 3);
++    put<float>(engine + 0x2F0u, 11.157999f);
++    put<float>(engine + 0x2F4u, 21.705996f);
++    put<float>(engine + 0x2FCu, 9.345795f);
++  }
++
+   Packet manual_packet(int gate, std::uint64_t frame, unsigned pedal,
+                        bool pedal_valid = true, bool gate_valid = true) {
+     gt4::hshifter::sample(gate_valid, gate, frame, true, pedal_valid, double(pedal) / 255.0);
+@@ -1020,7 +1032,7 @@ void manual_clutch_capacity_and_legacy_replay() {
+   check(torque(playback) == std::bit_cast<std::uint32_t>(480.0f),
+         "V3 replay selects the new curve capacity independently of live settings");
+   auto unknown = current;
+-  unknown[26] = 5;
++  unknown[26] = 255;
+   playback.replay(unknown, 3);
+   check(torque(playback) == std::bit_cast<std::uint32_t>(1.0f),
+         "an unknown manual policy cannot reuse the preceding packet");
+@@ -1243,6 +1255,80 @@ void center_clutch_solver_dynamics() {
+   }
+ }
+
++void transfer_clutch_solver_dynamics() {
++  using namespace gt4::hshifter;
++  TransferClutchDynamics in{};
++  in.clutch = {300, 0, 100, 9.345795f, 2.5f, 21.705996f, 0, 480, 1.f/60, 1};
++  in.front_omega = 10; in.rear_omega = 20;
++  in.front_inertia = 11.157999f; in.rear_inertia = 21.705996f;
++  in.coupling_fraction = 0.35f; in.transfer_limit = 784;
++  auto step = predict_transfer_step(in, 0);
++  check(step.valid && step.front_torque == 784 && step.rear_torque == -784,
++        "zero clutch torque retains the native fixed central transfer");
++  in.release_control = 0.3f;
++  step = predict_transfer_step(in, 100);
++  check(step.valid && step.front_torque == 0 && step.rear_torque == 250,
++        "release control disables finite transfer before checking torque sign");
++  in.coupling_fraction = 1;
++  step = predict_transfer_step(in, 100);
++  check(step.valid && step.front_torque == 784, "unit gain overrides release control with fixed transfer");
++  in.release_control = 0; in.coupling_fraction = 0.5f; in.clutch.ratio = 1;
++  step = predict_transfer_step(in, std::bit_cast<float>(0x483F67FFu));
++  check(step.valid && step.front_torque == 784,
++        "a computed raw transfer equal to the native sentinel uses the fixed limit");
++  in.release_control = 0.3f; in.center_locked = true; in.front_load = 100;
++  step = predict_transfer_step(in, 100);
++  check(step.valid && step.center_locked && step.front_torque == 50 && step.rear_torque == 50,
++        "zero transfer can retain a center lock at the exact native load boundary");
++  for (float front : {-100.f, 0.f, 100.f})
++  for (float rear : {-100.f, 0.f, 100.f})
++  for (float ratio : {-3.f, 2.5f})
++  for (float gain : {0.f, 0.35f, 1.f})
++  for (float load : {-200.f, 0.f, 200.f})
++  for (float motor : {-120.f, 0.f, 120.f})
++  for (unsigned pedal : {0u, 128u, 255u})
++  for (bool locked : {false, true})
++  for (bool stopped : {false, true}) {
++    in.clutch = {300, std::max(0.f, rear * ratio), motor, 9.345795f,
++                 ratio, 21.705996f, 0, 480, 1.f/60, 1.f - pedal/255.f};
++    in.front_omega = front; in.rear_omega = rear;
++    in.front_load = load; in.rear_load = -0.4f * load;
++    in.coupling_fraction = gain; in.center_locked = locked;
++    in.release_control = stopped ? 0.3f : 0;
++    in.front_stop = in.rear_stop = in.any_stop = stopped;
++    const auto result = solve_transfer_clutch(in);
++    check(result.valid && std::isfinite(result.torque), "transfer clutch returns finite torque");
++    check(std::abs(result.torque) <= in.clutch.capacity * in.clutch.engagement,
++          "transfer clutch respects pedal capacity through native mode boundaries");
++    const auto free = predict_transfer_step(in, 0), next = predict_transfer_step(in, result.torque);
++    const auto residual = [&](const AwdStep &value, float torque) {
++      const float engine = clutch_fp::add(in.clutch.engine_omega, clutch_fp::mul(
++          clutch_fp::mul(clutch_fp::sub(in.clutch.engine_torque, torque),
++                         in.clutch.inverse_engine_inertia), in.clutch.timestep));
++      return double(engine) - std::max(0.f, clutch_fp::mul(value.rear_omega, ratio));
++    };
++    const double initial = residual(free, 0), slip = residual(next, result.torque);
++    check(free.valid && next.valid && initial * slip >= 0 && std::abs(slip) <= std::abs(initial),
++          "transfer clutch reduces free slip without overshoot across fixed/finite/locked modes");
++    if (pedal == 255) check(result.torque == 0, "pressed transfer clutch transmits zero motor torque");
++  }
++  for (unsigned field = 0; field < 6; ++field) {
++    Game game;
++    game.enable_transfer_clutch();
++    switch (field) {
++      case 0: game.put<float>(Game::engine + 0x23Cu, -1); break;
++      case 1: game.put<float>(Game::engine + 0x238u, 1.1f); break;
++      case 2: game.put<std::uint8_t>(Game::engine + 0x235u, 1); break;
++      case 3: game.put<std::uint8_t>(Game::engine + 0x237u, 0); break;
++      case 4: game.put<float>(Game::automobile + 0x594u, std::numeric_limits<float>::quiet_NaN()); break;
++      case 5: game.put<float>(Game::engine + 0x2F0u, 0); break;
++    }
++    game.manual_packet(3, 1, 255); game.manual_packet(3, 2, 255);
++    check(game.gear() == 6 && game.clutch() == 1 && game.engagement() == 1,
++          "invalid transfer drivetrain cannot partly apply gear or clutch");
++  }
++}
++
+ void manual_clutch_layout_version_matrix() {
+   {
+     Game game(0xE48Cu, 0x003EA970u);
+@@ -1254,9 +1340,10 @@ void manual_clutch_layout_version_matrix() {
+           "H with automatic clutch does not require supported manual-clutch geometry in a license");
+   }
+   for (unsigned layout : {0, 1, 2, 3, 4, 5, 6})
+-  for (std::uint8_t version : {2, 3, 4, 5}) {
++  for (std::uint8_t version : {2, 3, 4, 5, 6}) {
+     Game game;
+     if (layout == 3) game.enable_center_clutch();
++    else if (layout == 4) game.enable_transfer_clutch();
+     else game.enable_awd_clutch();
+     game.put<std::uint8_t>(Game::engine + 0x234u, layout);
+     game.manual_packet(3, 1, 255);
+@@ -1272,7 +1359,8 @@ void manual_clutch_layout_version_matrix() {
+     expected[game.physical_packet + 3u] = 6;
+     game.replay(packet, 10);
+     const bool allowed = (layout <= 1 && (version == 2 || version == 3)) ||
+-                         (layout == 5 && version == 4) || (layout == 3 && version == 5);
++                         (layout == 5 && version == 4) || (layout == 3 && version == 5) ||
++                         (layout == 4 && version == 6);
+     check(allowed ? game.gear() == 3 && game.clutch() == 0 : game.ram == expected,
+           "each replay version only activates its original supported drivetrain layout");
+   }
+@@ -1293,12 +1381,13 @@ void manual_clutch_layout_version_matrix() {
+ }
+
+ void awd_manual_clutch_and_replay() {
+-  for (unsigned layout : {3, 5}) {
+-  const std::uint8_t version = layout == 3 ? 5 : 4;
++  for (unsigned layout : {3, 4, 5}) {
++  const std::uint8_t version = layout == 4 ? 6 : layout == 3 ? 5 : 4;
+   for (std::uint8_t prefix : {4, 6}) {
+-    Game game(layout == 3 ? 0xE48Cu : 0x123CCu,
+-              layout == 3 ? 0x003EA970u : 0x003D5EC0u, 0x0033C470u, prefix);
++    Game game(layout != 5 ? 0xE48Cu : 0x123CCu,
++              layout != 5 ? 0x003EA970u : 0x003D5EC0u, 0x0033C470u, prefix);
+     if (layout == 3) game.enable_center_clutch();
++    else if (layout == 4) game.enable_transfer_clutch();
+     else game.enable_awd_clutch();
+     const auto first = game.manual_packet(3, 1, 255);
+     check(first[16 + prefix + 4] == version && game.clutch() == 0,
+@@ -1319,9 +1408,10 @@ void awd_manual_clutch_and_replay() {
+             "a released 4WD manual gear has the normal HUD opacity");
+     }, "4WD HUD only observes physics");
+
+-    Game playback(layout == 3 ? 0xE48Cu : 0x123CCu,
+-                  layout == 3 ? 0x003EA970u : 0x003D5EC0u, 0x0033C470u, prefix);
++    Game playback(layout != 5 ? 0xE48Cu : 0x123CCu,
++                  layout != 5 ? 0x003EA970u : 0x003D5EC0u, 0x0033C470u, prefix);
+     if (layout == 3) playback.enable_center_clutch();
++    else if (layout == 4) playback.enable_transfer_clutch();
+     else playback.enable_awd_clutch();
+     playback.run_mode(2);
+     gt4::hshifter::configure(false);
+@@ -1467,6 +1557,7 @@ int main() {
+   clutch_solver_dynamics();
+   awd_clutch_solver_dynamics();
+   center_clutch_solver_dynamics();
++  transfer_clutch_solver_dynamics();
+   awd_manual_clutch_and_replay();
+   manual_clutch_layout_version_matrix();
+   manual_clutch_geometry_and_exclusions();
+diff --git a/native/transfer_clutch.hpp b/native/transfer_clutch.hpp
+new file mode 100644
+index 00000000..2798871c
+--- /dev/null
++++ b/native/transfer_clutch.hpp
+@@ -0,0 +1,109 @@
++#pragma once
++
++#include "awd_clutch.hpp"
++
++namespace gt4::hshifter {
++
++// Layout 4 uses a torque-proportional center transfer on drive and a fixed
++// transfer limit on overrun. It retains its own native center-lock policy.
++// coupling_fraction is the native gain here; unlike layout 5, it has no /2.
++struct TransferClutchDynamics : AwdClutchDynamics {
++  float transfer_limit = 0;
++  float release_control = 0;
++};
++
++inline bool valid_transfer_clutch(const TransferClutchDynamics &in) {
++  return valid_awd_clutch(in) && std::isfinite(in.transfer_limit) && in.transfer_limit >= 0 &&
++      std::isfinite(in.release_control) && in.release_control >= 0 && in.release_control <= 1;
++}
++
++inline AwdStep predict_transfer_step(const TransferClutchDynamics &in, float torque) {
++  if (!valid_transfer_clutch(in) || !std::isfinite(torque)) return {};
++  const float wheel_torque = clutch_fp::mul(torque, in.clutch.ratio);
++  constexpr float sentinel = std::bit_cast<float>(0x47BF67FFu);
++  // The native state-2 branch gives gain==1 precedence over release_control.
++  // A computed raw transfer equal to the sentinel also takes its special path.
++  const float raw = in.coupling_fraction == 1 ? sentinel :
++      in.release_control > std::bit_cast<float>(0x3E4CCCCCu) ? 0.0f :
++      wheel_torque <= 0 ? sentinel : clutch_fp::mul(in.coupling_fraction, wheel_torque);
++  const bool fixed = raw == sentinel;
++  const float transfer = fixed ? in.transfer_limit : std::abs(raw);
++  const bool locked = in.center_locked && (fixed ||
++      transfer >= std::abs(clutch_fp::sub(clutch_fp::sub(in.front_load, in.rear_load), wheel_torque)));
++  AwdStep out;
++  if (locked) {
++    const float acceleration = clutch_fp::div(
++        clutch_fp::add(clutch_fp::add(wheel_torque, in.front_load), in.rear_load),
++        clutch_fp::add(in.front_inertia, in.rear_inertia));
++    out.front_omega = clamped_awd_omega(in.front_omega,
++        clutch_fp::add(in.front_omega, clutch_fp::mul(acceleration, in.clutch.timestep)), in.any_stop);
++    out.rear_omega = out.front_omega;
++    out.front_torque = out.rear_torque = clutch_fp::mul(wheel_torque, 0.5f);
++    out.center_locked = true;
++  } else {
++    out.front_torque = in.rear_omega < in.front_omega ? -transfer : transfer;
++    out.rear_torque = clutch_fp::sub(wheel_torque, out.front_torque);
++    out.front_omega = clamped_awd_omega(in.front_omega, clutch_fp::add(in.front_omega,
++        clutch_fp::mul(clutch_fp::div(clutch_fp::add(out.front_torque, in.front_load),
++                                      in.front_inertia), in.clutch.timestep)), in.front_stop);
++    out.rear_omega = clamped_awd_omega(in.rear_omega, clutch_fp::add(in.rear_omega,
++        clutch_fp::mul(clutch_fp::div(clutch_fp::add(out.rear_torque, in.rear_load),
++                                      in.rear_inertia), in.clutch.timestep)), in.rear_stop);
++    const float before = clutch_fp::sub(in.front_omega, in.rear_omega);
++    const float after = clutch_fp::sub(out.front_omega, out.rear_omega);
++    if (transfer != 0 && ((before > 0 && after <= 0) || (before < 0 && after >= 0))) {
++      out.front_omega = out.rear_omega;
++      out.center_locked = true;
++    }
++  }
++  out.valid = std::isfinite(wheel_torque) && std::isfinite(transfer) &&
++      std::isfinite(out.front_torque) && std::isfinite(out.rear_torque) &&
++      std::isfinite(out.front_omega) && std::isfinite(out.rear_omega);
++  return out;
++}
++
++inline ClutchSolution solve_transfer_clutch(const TransferClutchDynamics &in) {
++  if (!valid_transfer_clutch(in)) return {};
++  const auto residual = [&](float torque, double &slip) {
++    const auto step = predict_transfer_step(in, torque);
++    if (!step.valid) return false;
++    const float engine = clutch_fp::add(in.clutch.engine_omega, clutch_fp::mul(
++        clutch_fp::mul(clutch_fp::sub(in.clutch.engine_torque, torque),
++                       in.clutch.inverse_engine_inertia), in.clutch.timestep));
++    slip = double(engine) - std::max(0.0f, clutch_fp::mul(step.rear_omega, in.clutch.ratio));
++    return std::isfinite(slip);
++  };
++  double initial = 0;
++  if (!residual(0, initial)) return {};
++  const float capacity = in.clutch.capacity * in.clutch.engagement;
++  if (!std::isfinite(capacity)) return {};
++  if (capacity == 0 || initial == 0) return {true, 0};
++  const double sign = initial > 0 ? 1 : -1;
++  const double free_slip = std::abs(initial);
++  double low = 0, high = capacity, best_slip = free_slip;
++  float best = 0;
++  bool bracketed = false;
++  // Native center locks and the overrun transition can be discontinuous.
++  // Accept only tested float candidates that reduce slip without crossing it.
++  for (unsigned iteration = 0; iteration < 33; ++iteration) {
++    const float magnitude = static_cast<float>(iteration == 0 ? high : (low + high) * 0.5);
++    const float torque = static_cast<float>(sign * magnitude);
++    double slip = 0;
++    if (!residual(torque, slip)) return {};
++    const double directed = sign * slip;
++    if (directed >= 0 && directed <= best_slip) {
++      best = torque;
++      best_slip = directed;
++    }
++    if (iteration == 0 && directed >= 0 && directed <= free_slip) break;
++    if (directed < 0) {
++      bracketed = true;
++      high = magnitude;
++    } else if (bracketed) low = magnitude;
++    else if (directed > free_slip) high = magnitude;
++    else low = magnitude;
++  }
++  return {true, best};
++}
++
++}  // namespace gt4::hshifter
