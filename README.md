@@ -37,6 +37,10 @@ La versión está dirigida al **Bazzite 45 probado**. El sistema necesita Python
 GTK3/WebKitGTK 4.1; esos componentes estaban disponibles en el equipo de prueba. No se instalan paquetes del sistema
 ni se cambian permisos USB automáticamente. Otras distribuciones pueden necesitar dependencias adicionales.
 
+En desarrollo: [interfaz online mundial](docs/ONLINE.md), con directorio de salas, cola Ranked persistente y
+clasificación global de temporada. Cada sala y carrera admite hasta seis pilotos; ese límite no afecta al directorio
+ni al ranking. Todavía falta conectar el servicio y las carreras; no está en el AppImage público anterior.
+
 ## Qué funciona y qué se probó
 
 - Compilación nativa de **Gran Turismo 4 NTSC-U, SCUS-97328, con el CORE de v2.00**.
