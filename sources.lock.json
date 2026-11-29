@@ -55,6 +55,10 @@
       {
         "path": "patches/gt4/0013-peugeot-transfer-manual-clutch.patch",
         "sha256": "13bba970080befdffb01f856e32ae3ccf4c68243414cef190facf37adbc0465e"
+      },
+      {
+        "path": "patches/gt4/0014-online-launcher-preview.patch",
+        "sha256": "8957289e4a8123395f86cdd7ad915eacb3dfaba9cb9f086553c061e6a5b2ec46"
       }
     ]
   },

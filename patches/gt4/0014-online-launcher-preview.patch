@@ -1,0 +1,906 @@
+diff --git a/docs/release-notes/launcher/1.3.0-T0.2.md b/docs/release-notes/launcher/1.3.0-T0.2.md
+index 1aa793e2..a2c99db8 100644
+--- a/docs/release-notes/launcher/1.3.0-T0.2.md
++++ b/docs/release-notes/launcher/1.3.0-T0.2.md
+@@ -3,6 +3,7 @@
+ **Tuning 0.2 for Linux. Tested on Bazzite with Logitech G29.**
+
+ ## New in Tuning 0.2
++- Online menu preview: six-driver lobby drafts, ranked car profiles and proposed season points. Online racing is not connected yet.
+ - H-pattern shifting: map gears 1–6 and reverse in Wheel, including direct gear changes and neutral.
+ - Optional progressive manual clutch: calibrate your pedal in Wheel, press it to change gear, and release gradually to engage.
+ - Improved throttle response after manual clutch shifts, with the correct engaged-gear indicator.
+@@ -16,6 +17,6 @@
+
+ ## Good to know
+ - H shifting and manual clutch are off by default. Enable them in Wheel and select MT inside GT4.
+-- Manual clutch is experimental for supported front- and rear-wheel-drive cars. All-wheel drive and ghost replays are not validated.
++- Manual clutch is experimental. The RX-7, Skyline R34, Celica ST165 and Peugeot 205 Turbo 16 configurations were tested; other 4WD layouts and ghost replays remain unvalidated.
+ - This Linux recipe supports GT4 NTSC-U v2.00. Spec II and PAL editions are outside its scope.
+ - Your ISO and saves remain yours. No game data is included in this download.
+diff --git a/docs/release-notes/launcher/pt-BR/1.3.0-T0.2.md b/docs/release-notes/launcher/pt-BR/1.3.0-T0.2.md
+new file mode 100644
+index 00000000..99a28b97
+--- /dev/null
++++ b/docs/release-notes/launcher/pt-BR/1.3.0-T0.2.md
+@@ -0,0 +1,22 @@
++# GT4Recomp 1.3.0-T0.2
++
++**Tuning 0.2 para Linux. Testado no Bazzite com Logitech G29.**
++
++## Novidades do Tuning 0.2
++- Prévia do menu online: rascunhos de salas para seis pilotos, perfis de carros para o ranqueado e pontos de temporada propostos. As corridas online ainda não estão conectadas.
++- Câmbio em H: configure marchas 1–6 e ré em Wheel, com trocas diretas e ponto morto.
++- Embreagem manual progressiva opcional: calibre o pedal em Wheel, pise para trocar e solte aos poucos para acoplar.
++- Resposta ao acelerador melhorada após trocas manuais, com a indicação correta da marcha engatada.
++- Replays de corridas novas preservam o câmbio em H e a embreagem. Os formatos anteriores compatíveis continuam funcionando.
++- Versão e créditos atualizados: feito por Moesuito, modificado por Guzz.
++
++## Incluído
++- Direção, pedais e Force Feedback real do G29, com correções locais de SDL.
++- Limpeza de alarmes IOP para uso com volante.
++- Instalação com sua própria ISO compatível pelo launcher; o programa Linux nativo é preparado localmente.
++
++## Bom saber
++- Câmbio em H e embreagem manual começam desligados. Ative em Wheel e selecione MT dentro de GT4.
++- A embreagem manual é experimental. As configurações do RX-7, Skyline R34, Celica ST165 e Peugeot 205 Turbo 16 foram testadas; outros sistemas 4WD e replays fantasma ainda não foram validados.
++- Esta receita Linux aceita GT4 NTSC-U v2.00. Spec II e edições PAL ficam fora do escopo.
++- Sua ISO e seus saves continuam seus. Nenhum dado do jogo acompanha este download.
+diff --git a/launcher/crates/gt4l-tauri/ui/css/online.css b/launcher/crates/gt4l-tauri/ui/css/online.css
+new file mode 100644
+index 00000000..224f7902
+--- /dev/null
++++ b/launcher/crates/gt4l-tauri/ui/css/online.css
+@@ -0,0 +1,99 @@
++/* Online menu preview, using the launcher's existing type, controls and art. */
++.play-mode-picker { position: relative; }
++.play-mode-arrow {
++  position: absolute; top: 14px; width: 24px; height: 24px; border-radius: 3px;
++  display: grid; place-items: center; background: transparent; color: var(--dim);
++  border: 1px solid transparent; transition: color 150ms ease, border-color 150ms ease;
++}
++.play-mode-arrow:first-child { left: -36px; }
++.play-mode-arrow:last-child { right: -36px; }
++.play-mode-arrow:hover, .play-mode-arrow:focus-visible { color: var(--white); border-color: rgba(255,255,255,.3); }
++.play-mode-arrow:disabled { opacity: .3; }
++.home.is-running .play-mode-picker { display: none; }
++.online { overflow-y: auto; background: #10141c; }
++.online-scene { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: .1; pointer-events: none; }
++.online-main { position: relative; max-width: 1200px; margin: 0 auto; padding: 24px 48px 40px; }
++.online-topline, .online-heading { display: flex; justify-content: space-between; align-items: center; gap: 20px; }
++.online-back.btn { min-width: 0; padding: 0 10px; border-color: transparent; }
++.online-logo { width: 104px; height: auto; opacity: .7; }
++.online-heading { margin: 26px 0 16px; }
++.online h1 { font: 300 40px/46px var(--text); color: var(--white); }
++.online-eyebrow { font: 500 11px/18px var(--label); letter-spacing: .18em; text-transform: uppercase; color: var(--dim); }
++.online-service, .online-tag { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--hair); border-radius: 30px; padding: 8px 13px; font-size: 12px; }
++.online-status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--dim); }
++.online-preview-note { color: var(--dim); font-size: 12px; max-width: 750px; }
++.online-tabs { display: flex; gap: 24px; border-bottom: 1px solid var(--hair); margin: 24px 0; }
++.online-tabs .btn { border: 0; border-radius: 0; padding: 0 0 14px; min-width: 0; height: auto; background: transparent; color: var(--dim); }
++.online-tabs [aria-selected="true"] { color: var(--white); box-shadow: inset 0 -2px var(--accent); }
++.online-grid { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(280px, 1fr); gap: 22px; }
++.online-card { position: relative; border: 1px solid var(--hair); background: rgba(16,20,28,.92); border-radius: 9px; padding: 28px; }
++.online h2 { font: 300 27px/34px var(--text); color: var(--white); margin: 10px 0; overflow-wrap: anywhere; }
++.online-copy { color: var(--dim); line-height: 1.6; }
++.online-tag { font: 500 10px/16px var(--label); letter-spacing: .1em; text-transform: uppercase; padding: 4px 10px; margin: 18px 0 0; }
++.online-seats { display: flex; gap: 9px; margin: 24px 0 10px; }
++.online-seat { display: grid; place-items: center; width: 42px; height: 46px; background: rgba(44,107,237,.13); border: 1px solid rgba(100,150,240,.4); border-radius: 5px; font: 400 16px var(--label); }
++.online-seat.is-unused { opacity: .22; background: transparent; border-color: var(--hair); }
++.online-actions { display: flex; flex-wrap: wrap; gap: 12px; margin: 24px 0 14px; }
++.online .btn:disabled { opacity: 1; cursor: default; color: #778397; background: rgba(255,255,255,.025); border-color: var(--hair); }
++.online-side { background: linear-gradient(145deg, rgba(27,36,53,.97), rgba(13,17,24,.98)); }
++.online-side-number { font: 300 100px/120px var(--text); color: rgba(180,200,240,.22); margin: 4px 0 20px; }
++.online-room-details { display: flex; flex-wrap: wrap; gap: 12px 28px; margin-top: 20px; }
++.online-room-details dt { font-size: 11px; color: var(--dim); }
++.online-room-details dd { margin-top: 4px; }
++.online-field { display: flex; flex-direction: column; gap: 9px; margin: 18px 0; min-width: 0; }
++.online-field-label { color: var(--dim); font-size: 12px; }
++.online-field .selector { width: 100%; min-width: 0; }
++.online-field .selector-window { flex: 1; width: auto; }
++.online-field input { width: 100%; height: 42px; min-width: 0; padding: 8px 12px; color: var(--white); background: rgba(0,0,0,.2); border: 1px solid var(--hair); border-radius: 4px; font: inherit; user-select: text; -webkit-user-select: text; }
++.online-field input:focus { border-color: var(--accent); outline: 0; }
++.online-number-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
++.online-error { color: #f49a9a; font-size: 12px; min-height: 0; }
++.online-error:not(:empty) { margin: 8px 0 16px; }
++.online-rule-note { color: var(--dim); font-size: 11px; line-height: 1.6; border-top: 1px solid var(--hair); margin: 22px 0; padding-top: 18px; }
++.online-metric { font: 300 32px/42px var(--text); color: var(--white); margin-top: 20px; white-space: nowrap; }
++.online-ratio { font: 300 24px/32px var(--text); color: var(--silver); margin-top: 22px; white-space: nowrap; }
++.online-empty { text-align: center; padding: 60px 20px; color: var(--dim); }
++.online-points { display: grid; grid-template-columns: repeat(6, minmax(0,1fr)); list-style: none; gap: 10px; margin: 14px 0; }
++.online-points li { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px 4px; border: 1px solid var(--hair); border-radius: 5px; }
++.online-points span { color: var(--dim); font: 400 11px var(--label); text-transform: uppercase; }
++.online-points strong { color: var(--white); font: 300 28px var(--text); }
++.online-ranking-table { width: 100%; border-collapse: collapse; margin-top: 20px; }
++.online-ranking-table th { padding: 14px 8px; text-align: left; color: var(--dim); font-weight: 400; border-block: 1px solid var(--hair); }
++.online-ranking-table .online-empty { padding: 26px 12px; }
++.online-room-form { max-height: 60vh; overflow-y: auto; padding: 0 5px 0 0; }
++@media (max-width: 1000px), (max-height: 680px) {
++  .online-main { padding: 18px 32px 28px; }
++  .online-heading { margin: 15px 0 10px; }
++  .online h1 { font-size: 34px; line-height: 40px; }
++  .online-tabs { margin: 18px 0; }
++  .online-card { padding: 22px; }
++  .online h2 { font-size: 23px; line-height: 29px; }
++  .online-grid { gap: 18px; }
++  .online-side-number { font-size: 80px; line-height: 96px; }
++}
++@media (max-height: 680px) {
++  .online-main { padding-top: 12px; padding-bottom: 16px; }
++  .online-logo { width: 70px; }
++  .online-heading { margin: 6px 0; }
++  .online-heading .online-eyebrow { display: none; }
++  .online-tabs { margin: 12px 0; }
++  .online-card { padding: 18px 22px; }
++  .online h2 { margin: 6px 0; }
++  .online-field { margin: 12px 0; gap: 6px; }
++  .online-number-fields .online-field { margin-bottom: 16px; }
++  .online-rule-note { margin: 14px 0; padding-top: 12px; }
++  .online-metric, .online-ratio { margin-top: 14px; }
++  .online-points { gap: 8px; margin: 10px 0; }
++  .online-points li { padding: 8px 4px; gap: 5px; }
++  .online-points strong { font-size: 24px; }
++  .online-ranking-table { margin-top: 12px; }
++  .online-ranking-table th { padding-block: 10px; }
++  .online-ranking-table .online-empty { padding: 18px 12px; }
++}
++@media (max-width: 740px) {
++  .online-main { padding-inline: 22px; }
++  .online-grid { grid-template-columns: minmax(0, 1fr); }
++  .online-tabs { gap: 20px; }
++  .online-metric { font-size: 28px; }
++  .online-service { padding: 6px 9px; }
++}
+diff --git a/launcher/crates/gt4l-tauri/ui/dev/focus-check.html b/launcher/crates/gt4l-tauri/ui/dev/focus-check.html
+index 62309359..de9e3924 100644
+--- a/launcher/crates/gt4l-tauri/ui/dev/focus-check.html
++++ b/launcher/crates/gt4l-tauri/ui/dev/focus-check.html
+@@ -7,6 +7,7 @@
+ <!-- Development only: resolves the app's relative URLs against ui/. Runs dev/focus-check.js on the mock. -->
+ <base href="../">
+ <link rel="stylesheet" href="css/app.css">
++<link rel="stylesheet" href="css/online.css">
+ </head>
+ <body class="input-mouse">
+ <div id="app" class="app"></div>
+@@ -38,6 +39,8 @@
+ <script src="js/pages/controls.js"></script>
+ <script src="js/pages/wheel.js"></script>
+ <script src="js/pages/setup.js"></script>
++<script src="js/online-model.js"></script>
++<script src="js/pages/online.js"></script>
+ <script src="js/pages/home.js"></script>
+ <script src="js/app.js"></script>
+ <script src="dev/focus-check.js"></script>
+diff --git a/launcher/crates/gt4l-tauri/ui/dev/index.html b/launcher/crates/gt4l-tauri/ui/dev/index.html
+index 1ffeb9fa..5f426600 100644
+--- a/launcher/crates/gt4l-tauri/ui/dev/index.html
++++ b/launcher/crates/gt4l-tauri/ui/dev/index.html
+@@ -7,6 +7,7 @@
+ <!-- Development only: resolves the app's relative URLs against ui/ -->
+ <base href="../">
+ <link rel="stylesheet" href="css/app.css">
++<link rel="stylesheet" href="css/online.css">
+ </head>
+ <body class="input-mouse">
+ <div id="app" class="app"></div>
+@@ -38,6 +39,8 @@
+ <script src="js/pages/controls.js"></script>
+ <script src="js/pages/wheel.js"></script>
+ <script src="js/pages/setup.js"></script>
++<script src="js/online-model.js"></script>
++<script src="js/pages/online.js"></script>
+ <script src="js/pages/home.js"></script>
+ <script src="js/app.js"></script>
+ </body>
+diff --git a/launcher/crates/gt4l-tauri/ui/dev/online-check.html b/launcher/crates/gt4l-tauri/ui/dev/online-check.html
+new file mode 100644
+index 00000000..b01c03d3
+--- /dev/null
++++ b/launcher/crates/gt4l-tauri/ui/dev/online-check.html
+@@ -0,0 +1,48 @@
++<!doctype html>
++<html lang="en">
++<head>
++<meta charset="utf-8">
++<meta name="viewport" content="width=device-width, initial-scale=1">
++<title>GT4Recomp online menu checks (dev)</title>
++<!-- Development only: resolves the app's relative URLs against ui/. Runs dev/focus-check.js on the mock. -->
++<base href="../">
++<link rel="stylesheet" href="css/app.css">
++<link rel="stylesheet" href="css/online.css">
++</head>
++<body class="input-mouse">
++<div id="app" class="app"></div>
++<div id="hints" class="hints" aria-hidden="true"></div>
++<div id="toast" class="toast" role="status" aria-live="polite"></div>
++
++<script src="dev/mock-data.js"></script>
++<script src="js/spatial.js"></script>
++<script src="js/input-rules.js"></script>
++<script src="js/config.js"></script>
++<script src="js/i18n.js"></script>
++<script src="js/backend.js"></script>
++<script src="js/ui.js"></script>
++<script src="js/games.js"></script>
++<script src="js/markdown.js"></script>
++<script src="js/intro.js"></script>
++<script src="js/controls-model.js"></script>
++<script src="js/controller-svg.js"></script>
++<script src="js/wheel-model.js"></script>
++<script src="js/wheel-svg.js"></script>
++<script src="js/focus-levels.js"></script>
++<script src="js/settings-model.js"></script>
++<script src="js/nav.js"></script>
++<script src="js/updates.js"></script>
++<script src="js/pages/settings.js"></script>
++<script src="js/pages/achievements.js"></script>
++<script src="js/pages/library.js"></script>
++<script src="js/pages/games-page.js"></script>
++<script src="js/pages/controls.js"></script>
++<script src="js/pages/wheel.js"></script>
++<script src="js/pages/setup.js"></script>
++<script src="js/online-model.js"></script>
++<script src="js/pages/online.js"></script>
++<script src="js/pages/home.js"></script>
++<script src="js/app.js"></script>
++<script src="dev/online-check.js"></script>
++</body>
++</html>
+diff --git a/launcher/crates/gt4l-tauri/ui/dev/online-check.js b/launcher/crates/gt4l-tauri/ui/dev/online-check.js
+new file mode 100644
+index 00000000..44d671d4
+--- /dev/null
++++ b/launcher/crates/gt4l-tauri/ui/dev/online-check.js
+@@ -0,0 +1,114 @@
++/* Development-only checks against the real router and UI with the native mock.
++ * Run dev/online-check.html?lang=en-US (and pt-BR). No real profile is used. */
++(async function () {
++  "use strict";
++  var result = document.createElement("pre"); result.id = "online-check-results"; result.hidden = true; document.body.appendChild(result);
++  var count = 0;
++  function check(ok, message) { if (!ok) throw new Error(message); count++; result.textContent += "PASS " + message + "\n"; }
++  function wait(ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); }
++  function q(selector) { var value = document.querySelector(selector); if (!value) throw new Error("Missing " + selector); return value; }
++  function T(key) { return GT4.t(key); }
++  var storage = "gt4-tuning-online-drafts-v1", real = GT4.backend.call, calls = [], running = false;
++  GT4.backend.call = function (command, args) {
++    calls.push(command);
++    return real(command, args).then(function (value) {
++      return command === "app_state" && running ? Object.assign({}, value, { game_running: true }) : value;
++    });
++  };
++  try {
++    await GT4.i18n.ready;
++    var M = GT4.onlineModel;
++    check(M.maxDrivers === 6, "room capacity includes the host and never exceeds six");
++    for (var drivers = 2; drivers <= 6; drivers++) check(!!M.lobby({ name: " Grid ", circuit: "beginner", laps: 3, privacy: "invite", drivers: drivers }), "valid room capacity " + drivers);
++    [0, 1, 7, 8, 2.5, "6", NaN, Infinity].forEach(function (value) {
++      check(!M.lobby({ name: "Grid", circuit: "beginner", laps: 3, privacy: "invite", drivers: value }), "invalid room capacity rejected: " + value);
++    });
++    check(!M.lobby({ name: " ", circuit: "beginner", laps: 3, privacy: "invite", drivers: 6 }), "empty room name rejected");
++    check(!M.lobby({ name: "x".repeat(49), circuit: "beginner", laps: 3, privacy: "invite", drivers: 6 }), "oversize room name rejected");
++    var range = M.matchRange({ category: "road", power: 200, weight: 1200 });
++    check(range.powerMin === 170 && range.powerMax === 230, "provisional power range has exact integer boundaries");
++    check(range.ratioMin === 150 && Math.abs(range.ratioMax - 183.3333333333) < 1e-6, "weight participates in proposed performance grouping");
++    check(M.matchRange({ category: "road", power: 200, weight: 1000 }).ratio > range.ratio, "lighter cars receive a different performance range");
++    [0, -1, 2001, 2.5, NaN].forEach(function (value) { check(!M.ranked({ category: "road", power: value, weight: 1200 }), "invalid power rejected: " + value); });
++    check(!M.ranked({ category: "invented", power: 200, weight: 1200 }), "unknown car type rejected");
++    check(!M.ranked({ category: "road", power: 200, weight: 0 }), "invalid weight rejected");
++    check(!M.restore({ version: 1, lobby: { name: "Grid", circuit: "beginner", laps: 3, privacy: "invite", drivers: 7 } }).lobby, "stored capacity cannot bypass the six-driver limit");
++    check(!M.restore({ version: 99, lobby: { name: "Grid", circuit: "beginner", laps: 3, privacy: "invite", drivers: 6 } }).lobby, "unknown draft versions are not silently adopted");
++    [15, 12, 10, 8, 6, 4].forEach(function (points, index) { check(M.finishPoints(index + 1, "finished") === points, "proposed points for position " + (index + 1)); });
++    ["dnf", "dsq", "unknown"].forEach(function (status) { check(M.finishPoints(1, status) === 0, "no proposed points for " + status); });
++    check(M.finishPoints(7, "finished") === 0, "a seventh finisher cannot score in a six-car grid");
++    localStorage.removeItem(storage); GT4.homePlayMode = "offline";
++    GT4.go("#/home"); await wait(500);
++    check(q(".play").textContent === T("common.play"), "offline Play remains the initial mode");
++    check(document.querySelectorAll(".version-arrow").length === 2, "Normal/Spec II retains its separate arrows");
++    check(document.querySelectorAll(".play-mode-arrow").length === 2, "two mode arrows sit beside Play");
++    check(q(".play-mode-arrow svg path").getAttribute("d") === q(".version-arrow svg path").getAttribute("d"), "mode arrows reuse the version chevron");
++    q(".play-mode-arrow:last-child").click(); await wait(1150);
++    check(q(".play").textContent === T("online.play"), "Play Online survives the app-state poll");
++    q(".play").focus(); GT4.nav.horizontal(-1);
++    check(q(".play").textContent === T("common.play"), "keyboard/pad left switches the focused Play mode");
++    GT4.nav.horizontal(1); calls.length = 0; q(".play").click(); await wait(200);
++    check(!!document.querySelector(".online"), "Play Online opens the online hub");
++    check(!calls.some(function (name) { return ["play", "prepare_shaders", "coregs20_offer"].indexOf(name) >= 0; }), "Online never invokes the offline game pipeline");
++    check(q(".online-preview-note").textContent === T("online.preview_notice"), "unavailable online service is explained honestly");
++    check(document.querySelectorAll(".online-seat").length === 6, "lobby preview shows the six-seat ceiling");
++    q(".online-actions button").click();
++    var name = q("#online-room-name"); name.value = ""; q(".modal-actions .primary").click();
++    check(!!document.querySelector(".modal") && !!q(".online-error").textContent, "room validation keeps an invalid draft open");
++    var capacity = q("[data-setting=online-drivers]"); capacity.focus(); GT4.nav.horizontal(1);
++    check(capacity.getAttribute("aria-valuetext") === "2", "capacity selector wraps from six to two without offering seven");
++    GT4.nav.horizontal(-1);
++    name.value = "<b>Race Q</b>"; name.focus(); name.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true }));
++    check(document.activeElement === name, "text caret keys do not move launcher focus");
++    q(".modal-actions .primary").click();
++    check(!document.querySelector(".modal"), "valid draft saves and closes its dialog");
++    check(q(".online-lobby-card h2").textContent === "<b>Race Q</b>" && !q(".online-lobby-card h2").querySelector("b"), "room names remain text, never HTML");
++    check(JSON.parse(localStorage.getItem(storage)).lobby.drivers === 6, "draft persists with a six-driver limit");
++    check(q(".online-lobby-card > .btn").disabled, "a draft cannot publish an offline room");
++    GT4.go("#/home"); await wait(150); GT4.hooks.start(); await wait(150);
++    check(q(".online-lobby-card h2").textContent === "<b>Race Q</b>", "room draft survives leaving and reopening the hub");
++    GT4.hooks.tabs(1);
++    check(q("#online-tab-ranked").getAttribute("aria-selected") === "true", "shoulder buttons switch online sections");
++    var power = q("#online-power"), weight = q("#online-weight"); power.value = "120"; weight.value = "1000";
++    power.focus(); power.dispatchEvent(new KeyboardEvent("keydown", { key: "e", bubbles: true }));
++    check(q("#online-tab-ranked").getAttribute("aria-selected") === "true", "typing E in a number field cannot change sections");
++    power.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
++    check(q(".online-metric").textContent === "102–138 hp", "ranked preview calculates the chosen car power");
++    var category = q("[data-setting=online-category]"); category.focus(); GT4.nav.horizontal(1); q(".online-card > .primary").click();
++    check(JSON.parse(localStorage.getItem(storage)).ranked.category === "race", "car category participates and persists");
++    power.value = "0"; q(".online-card > .primary").click();
++    check(!!q(".online-error").textContent && JSON.parse(localStorage.getItem(storage)).ranked.power === 120, "invalid car profile cannot replace saved valid data");
++    check(q(".online-side > .btn").disabled, "ranked preview cannot claim to queue a race");
++    GT4.hooks.tabs(1);
++    check(document.querySelectorAll(".online-points li").length === 6, "season standings explain proposed scoring for all six positions");
++    check(q(".online-ranking-table tbody td").colSpan === 4, "rankings contain an empty state instead of invented drivers");
++    GT4.nav.back(); await wait(150);
++    check(q(".play").textContent === T("online.play"), "Back returns to the selected Online Play mode");
++    GT4.hooks.tabs(1); await wait(150);
++    check(q(".play").textContent === T("common.install") && q(".play-mode-arrow").disabled, "an uninstalled version retains Install and disables the mode picker");
++    GT4.hooks.tabs(-1); await wait(150); running = true; await wait(1150);
++    check(q(".home").classList.contains("is-running") && q(".play-mode-arrow").disabled, "running state locks both mode arrows");
++    calls.length = 0; GT4.hooks.start();
++    check(calls.indexOf("play") < 0, "Start cannot launch a second game while running");
++    running = false; await wait(1150);
++    localStorage.removeItem(storage); GT4.go("#/online"); await wait(100);
++    check(!document.querySelector(".online-lobby-card > .btn"), "cleared storage restores an empty lobby preview");
++    var setItem = Storage.prototype.setItem;
++    Storage.prototype.setItem = function () { throw new Error("fixture quota failure"); };
++    try {
++      q(".online-actions button").click(); q("#online-room-name").value = "Session grid"; q(".modal-actions .primary").click();
++      check(!!GT4.onlineDraftFallback, "storage failure retains a validated session draft");
++    } finally { Storage.prototype.setItem = setItem; }
++    GT4.go("#/home"); await wait(100); GT4.go("#/online"); await wait(100);
++    check(q(".online-lobby-card h2").textContent === "Session grid", "session-only draft survives leaving and reopening the hub");
++    q(".online-actions button").click(); q(".modal-actions .primary").click();
++    check(!GT4.onlineDraftFallback && JSON.parse(localStorage.getItem(storage)).lobby.name === "Session grid", "recovered storage persists the draft and clears the fallback");
++    localStorage.removeItem(storage); GT4.go("#/online"); await wait(100);
++    document.getElementById("toast").classList.remove("is-shown");
++    result.textContent = count + " checks passed\n" + result.textContent;
++    document.body.setAttribute("data-online-check", "pass");
++  } catch (error) {
++    result.textContent += "FAIL " + (error.stack || error);
++    document.body.setAttribute("data-online-check", "fail");
++  } finally { GT4.backend.call = real; }
++})();
+diff --git a/launcher/crates/gt4l-tauri/ui/index.html b/launcher/crates/gt4l-tauri/ui/index.html
+index bec47e75..928f59f2 100644
+--- a/launcher/crates/gt4l-tauri/ui/index.html
++++ b/launcher/crates/gt4l-tauri/ui/index.html
+@@ -5,6 +5,7 @@
+ <meta name="viewport" content="width=device-width, initial-scale=1">
+ <title>GT4Recomp</title>
+ <link rel="stylesheet" href="css/app.css">
++<link rel="stylesheet" href="css/online.css">
+ </head>
+ <body class="input-mouse">
+ <div id="app" class="app"></div>
+@@ -35,6 +36,8 @@
+ <script src="js/pages/controls.js"></script>
+ <script src="js/pages/wheel.js"></script>
+ <script src="js/pages/setup.js"></script>
++<script src="js/online-model.js"></script>
++<script src="js/pages/online.js"></script>
+ <script src="js/pages/home.js"></script>
+ <script src="js/app.js"></script>
+ </body>
+diff --git a/launcher/crates/gt4l-tauri/ui/js/app.js b/launcher/crates/gt4l-tauri/ui/js/app.js
+index e958ff17..038988a6 100644
+--- a/launcher/crates/gt4l-tauri/ui/js/app.js
++++ b/launcher/crates/gt4l-tauri/ui/js/app.js
+@@ -2,6 +2,7 @@
+  * Router and boot. Routes (location.hash):
+  *   #/setup                  first run, or a game being installed (also shown until a game is set up)
+  *   #/home                   Play and Settings
++ *   #/online                 lobby drafts, ranked car profiles and proposed season standings
+  *   #/settings/<tab>         graphics | controls | saves | replays | about (mods only when GT4.features.mods;
+  *                            Display and Advanced are sections of Graphics, so #/settings/display and
+  *                            #/settings/advanced fall back to graphics)
+@@ -39,7 +40,7 @@
+     GT4.capturing = false;
+
+     var route = parseRoute();
+-    var name = route.name === "setup" || route.name === "settings" ? route.name : "home";
++    var name = route.name === "setup" || route.name === "settings" || route.name === "online" ? route.name : "home";
+     document.body.classList.toggle("is-home", name === "home");
+
+     var page = GT4.pages[name];
+diff --git a/launcher/crates/gt4l-tauri/ui/js/online-model.js b/launcher/crates/gt4l-tauri/ui/js/online-model.js
+new file mode 100644
+index 00000000..9ab25be4
+--- /dev/null
++++ b/launcher/crates/gt4l-tauri/ui/js/online-model.js
+@@ -0,0 +1,42 @@
++/* Local online-menu drafts. These provisional rules do not connect players or
++ * reproduce GT4's undocumented Arcade opponent-selection algorithm. */
++(function (root) {
++  "use strict";
++  var GT4 = (root.GT4 = root.GT4 || {});
++  var categories = ["road", "race", "rally"];
++  var circuits = ["beginner", "tsukuba", "trial_mountain", "grand_valley"];
++  function integer(value, low, high) {
++    return Number.isInteger(value) && value >= low && value <= high;
++  }
++  function lobby(value) {
++    if (!value || typeof value.name !== "string") return null;
++    var name = value.name.trim();
++    if (!name || name.length > 48 || /[\u0000-\u001f\u007f]/.test(name) ||
++        !integer(value.drivers, 2, 6) || !integer(value.laps, 1, 50) ||
++        circuits.indexOf(value.circuit) < 0 || ["public", "invite"].indexOf(value.privacy) < 0) return null;
++    return { name: name, drivers: value.drivers, laps: value.laps, circuit: value.circuit, privacy: value.privacy };
++  }
++  function ranked(value) {
++    if (!value || categories.indexOf(value.category) < 0 ||
++        !integer(value.power, 1, 2000) || !integer(value.weight, 100, 5000)) return null;
++    return { category: value.category, power: value.power, weight: value.weight };
++  }
++  function matchRange(value) {
++    value = ranked(value);
++    if (!value) return null;
++    var ratio = value.power * 1000 / value.weight;
++    return { category: value.category, powerMin: Math.max(1, Math.ceil(value.power * 85 / 100)),
++      powerMax: Math.floor(value.power * 115 / 100), ratio: ratio, ratioMin: ratio * 0.9, ratioMax: ratio * 1.1 };
++  }
++  function restore(value) {
++    value = value && value.version === 1 ? value : {};
++    return { version: 1, lobby: lobby(value.lobby),
++      ranked: ranked(value.ranked) || { category: "road", power: 200, weight: 1200 } };
++  }
++  function finishPoints(position, status) {
++    if (status !== "finished" || !integer(position, 1, 6)) return 0;
++    return [15, 12, 10, 8, 6, 4][position - 1];
++  }
++  GT4.onlineModel = { maxDrivers: 6, categories: categories, circuits: circuits,
++    lobby: lobby, ranked: ranked, matchRange: matchRange, restore: restore, finishPoints: finishPoints };
++})(window);
+diff --git a/launcher/crates/gt4l-tauri/ui/js/pages/home.js b/launcher/crates/gt4l-tauri/ui/js/pages/home.js
+index d2ab9602..22aacdc2 100644
+--- a/launcher/crates/gt4l-tauri/ui/js/pages/home.js
++++ b/launcher/crates/gt4l-tauri/ui/js/pages/home.js
+@@ -15,6 +15,8 @@
+  * (open_link with a name; the addresses are fixed in the launcher).
+  * Controller: A or Start = Play (or Install), Y = Settings, LB / RB = the other game. Hints show only once a pad is used.
+  * Play is glass when idle (no focus): it takes the solid white state only when focused or hovered.
++ * Tuning Online: separate chevrons beside Play choose local play or the online-menu preview.
++ * The version picker below keeps its original function; Online never starts the local-game pipeline.
+  */
+ (function (root) {
+   "use strict";
+@@ -126,6 +128,10 @@
+     mount: function (root) {
+       var page = h("div", { class: "stage home" });
+       var playButton = h("button", { class: "play", type: "button" }, GT4.t("common.play"));
++      var playMode = GT4.homePlayMode === "online" ? "online" : "offline";
++      var modePrev = h("button", { class: "play-mode-arrow", type: "button", "aria-label": GT4.t("online.previous_mode") }, [chevronIcon(-1)]);
++      var modeNext = h("button", { class: "play-mode-arrow", type: "button", "aria-label": GT4.t("online.next_mode") }, [chevronIcon(1)]);
++      var playPicker = h("div", { class: "play-mode-picker", role: "group", "aria-label": GT4.t("online.play_mode") }, [modePrev, playButton, modeNext]);
+       var gameList = [];
+       var selectedId = "gt4";
+       var installedNow = true;
+@@ -184,7 +190,7 @@
+
+       // The version switch and the main button follow the game list (rebuilt only when it changed).
+       function paintGames() {
+-        var signature = JSON.stringify([selectedId, isRunning, gameList.map(function (game) { return [game.id, game.installed]; })]);
++        var signature = JSON.stringify([selectedId, isRunning, playMode, gameList.map(function (game) { return [game.id, game.installed]; })]);
+         if (signature === gameSignature) {
+           return;
+         }
+@@ -200,7 +206,9 @@
+         versionWindow.setAttribute("title", game ? (game.title || game.name) : "");
+         paintedId = selectedId;
+         slideFrom = 0;
+-        playButton.textContent = installedNow ? GT4.t("common.play") : GT4.t("common.install");
++        playButton.textContent = !installedNow ? GT4.t("common.install") : GT4.t(playMode === "online" ? "online.play" : "common.play");
++        modePrev.disabled = modeNext.disabled = isRunning || !installedNow;
++        playPicker.setAttribute("data-mode", playMode);
+         playButton.classList.toggle("is-install", !installedNow);
+         playButton.setAttribute("title", installedNow || !game || !game.reason ? "" : game.reason);
+       }
+@@ -274,6 +282,12 @@
+       }
+
+       var preparingShaders = false;
++      function cyclePlayMode() {
++        if (isRunning || preparingShaders || !installedNow) return;
++        playMode = playMode === "online" ? "offline" : "online";
++        GT4.homePlayMode = playMode;
++        paintGames();
++      }
+       function play() {
+         if (isRunning) {
+           return;
+@@ -285,6 +299,10 @@
+         if (preparingShaders) {
+           return;
+         }
++        if (playMode === "online") {
++          GT4.go("#/online");
++          return;
++        }
+         // Held from the first question to the start, so a second press cannot open a second dialog or a second game.
+         preparingShaders = true;
+         call("coregs20_offer").then(function (offered) {
+@@ -394,6 +412,8 @@
+       stopButton.addEventListener("click", stop);
+       versionPrev.addEventListener("click", function () { cycleGame(-1); });
+       versionNext.addEventListener("click", function () { cycleGame(1); });
++      modePrev.addEventListener("click", cyclePlayMode);
++      modeNext.addEventListener("click", cyclePlayMode);
+
+       // Settings: the plain gear at the top left (owner, 2026-10-23), no box until hovered or focused.
+       var gear = h("button", {
+@@ -498,7 +518,7 @@
+       }, function () {});
+       page.appendChild(h("div", { class: "home-bottom" }, [
+         logoImage,
+-        h("div", { class: "home-actions" }, [playButton, running]),
++        h("div", { class: "home-actions" }, [playPicker, running]),
+         versionPicker
+       ]));
+       page.appendChild(gear);
+@@ -526,6 +546,11 @@
+       GT4.hooks.start = play;
+       GT4.hooks.y = function () { GT4.go("#/settings/graphics"); };
+       GT4.hooks.tabs = cycleGame;
++      GT4.hooks.horizontal = function () {
++        if (!playPicker.contains(document.activeElement)) return false;
++        cyclePlayMode();
++        return true;
++      };
+       GT4.ui.setHints([
+         { key: "A", label: GT4.t("hint.select"), run: play },
+         { key: "LB / RB", label: GT4.t("home.hint_version"), run: function () { cycleGame(1); } },
+diff --git a/launcher/crates/gt4l-tauri/ui/js/pages/online.js b/launcher/crates/gt4l-tauri/ui/js/pages/online.js
+new file mode 100644
+index 00000000..a4678b12
+--- /dev/null
++++ b/launcher/crates/gt4l-tauri/ui/js/pages/online.js
+@@ -0,0 +1,189 @@
++/* Online hub preview. Only local drafts are saved; no race or matchmaking
++ * request is sent until an online service and game transport are implemented. */
++(function (root) {
++  "use strict";
++  var GT4 = (root.GT4 = root.GT4 || {}), h = GT4.ui.h, M = GT4.onlineModel;
++  var STORAGE = "gt4-tuning-online-drafts-v1";
++  function t(key, args) { return GT4.t("online." + key, args); }
++  function load() {
++    if (GT4.onlineDraftFallback) return M.restore(GT4.onlineDraftFallback);
++    try { return M.restore(JSON.parse(root.localStorage.getItem(STORAGE))); }
++    catch (_) { return M.restore(null); }
++  }
++  GT4.pages = GT4.pages || {};
++  GT4.pages.online = {
++    mount: function (container) {
++      var state = load(), current = "lobbies", dialog = null;
++      var pane = h("div", { class: "online-pane", role: "tabpanel", id: "online-panel" });
++      var tabs = {}, tabNames = ["lobbies", "ranked", "rankings"];
++      function persist() {
++        try { root.localStorage.setItem(STORAGE, JSON.stringify(state)); GT4.onlineDraftFallback = null; return true; }
++        catch (_) { GT4.onlineDraftFallback = M.restore(state); GT4.ui.toast(t("session_only"), true); return false; }
++      }
++      function button(text, action, primary) {
++        return h("button", { type: "button", class: "btn" + (primary ? " primary" : ""), on: { click: action } }, text);
++      }
++      function heading(eyebrow, title, text) {
++        return [h("p", { class: "online-eyebrow", text: eyebrow }), h("h2", { text: title }),
++          h("p", { class: "online-copy", text: text })];
++      }
++      function selector(id, label, options, value, changed) {
++        return h("div", { class: "online-field" }, [h("span", { class: "online-field-label", text: label }),
++          GT4.optionSelector({ id: "online-" + id, label: label, options: options,
++            current: value, onChange: changed })]);
++      }
++      function options(values, prefix) {
++        return values.map(function (value) { return { value: value, text: prefix ? t(prefix + value) : String(value) }; });
++      }
++      function editKeys(input, enter) {
++        // Keep Q/E, caret movement and text entry local to the field. Escape
++        // and Tab still reach the launcher's shared navigation/dialog layer.
++        input.addEventListener("keydown", function (event) {
++          if (event.key === "Escape" || event.key === "Tab") return;
++          event.stopPropagation();
++          if (event.key === "Enter") { event.preventDefault(); enter(); }
++        });
++      }
++      function unavailable() {
++        return h("button", { type: "button", class: "btn primary", disabled: true,
++          title: t("not_available"), text: t(current === "ranked" ? "find_race" : "open_lobby") });
++      }
++      function roomDialog() {
++        var draft = state.lobby || { name: "", drivers: 6, laps: 3, circuit: "beginner", privacy: "invite" };
++        var values = Object.assign({}, draft);
++        var name = h("input", { id: "online-room-name", type: "text", value: values.name, maxlength: "48",
++          placeholder: t("room_placeholder"), autocomplete: "off" });
++        var error = h("p", { class: "online-error", role: "alert" });
++        function save() {
++          values.name = name.value;
++          var valid = M.lobby(values);
++          if (!valid) { error.textContent = t("room_invalid"); name.focus(); return; }
++          state.lobby = valid;
++          var saved = persist();
++          dialog.close(); dialog = null;
++          showTab("lobbies");
++          if (saved) GT4.ui.toast(t("draft_saved"));
++          pane.querySelector("button").focus({ preventScroll: true });
++        }
++        editKeys(name, save);
++        var body = h("div", { class: "online-room-form" }, [
++          h("label", { class: "online-field", for: name.id }, [h("span", { class: "online-field-label", text: t("room_name") }), name]),
++          selector("circuit", t("circuit"), options(M.circuits, "circuit_"), values.circuit, function (value) { values.circuit = value; }),
++          selector("drivers", t("driver_limit"), options([2, 3, 4, 5, 6]), values.drivers, function (value) { values.drivers = value; }),
++          selector("laps", t("laps"), options([1, 2, 3, 5, 10, 20, 50]), values.laps, function (value) { values.laps = value; }),
++          selector("privacy", t("privacy"), options(["invite", "public"], "privacy_"), values.privacy, function (value) { values.privacy = value; }),
++          h("p", { class: "online-copy", text: t("draft_notice") }), error
++        ]);
++        dialog = GT4.ui.openDialog({ title: t(state.lobby ? "edit_lobby" : "create_lobby"), body: body,
++          buttons: [{ label: t("save_draft"), primary: true, closes: false, run: save },
++            { label: GT4.t("common.cancel") }], onClose: function () { dialog = null; } });
++        name.focus({ preventScroll: true });
++      }
++      function lobbies() {
++        var draft = state.lobby;
++        var main = h("section", { class: "online-card online-lobby-card" }, heading(t("lobbies"),
++          draft ? draft.name : t("lobby_title"), draft ? t("draft_notice") : t("lobby_text")));
++        main.appendChild(h("span", { class: "online-tag", text: t(draft ? "local_draft" : "personal_rooms") }));
++        var limit = draft ? draft.drivers : M.maxDrivers;
++        main.appendChild(h("div", { class: "online-seats", "aria-label": t("seats", { count: limit }) },
++          [1, 2, 3, 4, 5, 6].map(function (number) {
++            return h("span", { class: "online-seat" + (number > limit ? " is-unused" : ""), "aria-hidden": "true", text: String(number).padStart(2, "0") });
++          })));
++        main.appendChild(h("p", { class: "online-copy", text: t("including_host") }));
++        if (draft) main.appendChild(h("dl", { class: "online-room-details" }, [
++          h("div", {}, [h("dt", { text: t("circuit") }), h("dd", { text: t("circuit_" + draft.circuit) })]),
++          h("div", {}, [h("dt", { text: t("laps") }), h("dd", { text: draft.laps })]),
++          h("div", {}, [h("dt", { text: t("privacy") }), h("dd", { text: t("privacy_" + draft.privacy) })])
++        ]));
++        var actions = h("div", { class: "online-actions" }, [button(t(draft ? "edit_lobby" : "create_lobby"), roomDialog, !draft)]);
++        if (draft) actions.appendChild(button(t("clear_draft"), function () { state.lobby = null; persist(); showTab("lobbies"); tabs.lobbies.focus(); }));
++        main.appendChild(actions);
++        if (draft) main.appendChild(unavailable());
++        var side = h("aside", { class: "online-card online-side" }, heading(t("race_together"), t("six_drivers"), t("room_rules")));
++        side.appendChild(h("div", { class: "online-side-number", "aria-hidden": "true", text: "06" }));
++        side.appendChild(button(t("explore_ranked"), function () { showTab("ranked"); tabs.ranked.focus(); }));
++        pane.appendChild(h("div", { class: "online-grid" }, [main, side]));
++      }
++      function ranked() {
++        var category = state.ranked.category;
++        var power = h("input", { id: "online-power", type: "number", min: "1", max: "2000", step: "1", value: state.ranked.power });
++        var weight = h("input", { id: "online-weight", type: "number", min: "100", max: "5000", step: "1", value: state.ranked.weight });
++        var error = h("p", { class: "online-error", role: "alert" });
++        var result = h("div", { class: "online-match-result", "aria-live": "polite" });
++        function showRange() {
++          var range = M.matchRange(state.ranked);
++          GT4.ui.clear(result);
++          result.appendChild(h("h2", { text: t("type_" + range.category) }));
++          result.appendChild(h("p", { class: "online-metric", text: range.powerMin + "–" + range.powerMax + " hp" }));
++          result.appendChild(h("p", { class: "online-copy", text: t("target_power") }));
++          result.appendChild(h("p", { class: "online-ratio", text: range.ratioMin.toFixed(1) + "–" + range.ratioMax.toFixed(1) + " hp/t" }));
++          result.appendChild(h("p", { class: "online-copy", text: t("target_ratio") }));
++        }
++        function calculate() {
++          var valid = M.ranked({ category: category, power: Number(power.value), weight: Number(weight.value) });
++          if (!valid) { error.textContent = t("ranked_invalid"); return; }
++          error.textContent = ""; state.ranked = valid; persist(); showRange();
++        }
++        editKeys(power, calculate); editKeys(weight, calculate);
++        var main = h("section", { class: "online-card" }, heading(t("ranked"), t("ranked_title"), t("ranked_text")));
++        main.appendChild(selector("category", t("car_type"), options(M.categories, "type_"), category, function (value) { category = value; }));
++        main.appendChild(h("div", { class: "online-number-fields" }, [
++          h("label", { class: "online-field", for: power.id }, [h("span", { class: "online-field-label", text: t("power") }), power]),
++          h("label", { class: "online-field", for: weight.id }, [h("span", { class: "online-field-label", text: t("weight") }), weight])
++        ]));
++        main.appendChild(error);
++        main.appendChild(button(t("preview_range"), calculate, true));
++        var side = h("aside", { class: "online-card online-side" }, [h("p", { class: "online-eyebrow", text: t("your_field") }), result,
++          h("p", { class: "online-rule-note", text: t("provisional_rules") }), unavailable()]);
++        pane.appendChild(h("div", { class: "online-grid" }, [main, side])); showRange();
++      }
++      function rankings() {
++        pane.appendChild(h("section", { class: "online-card online-rankings" }, heading(t("rankings"), t("rankings_title"), t("rankings_text"))));
++        var card = pane.firstChild;
++        card.appendChild(h("p", { class: "online-eyebrow", text: t("scoring_title") }));
++        card.appendChild(h("ol", { class: "online-points" }, [1, 2, 3, 4, 5, 6].map(function (position) {
++          return h("li", {}, [h("span", { text: "P" + position }),
++            h("strong", { text: M.finishPoints(position, "finished") }), h("span", { text: t("points") })]);
++        })));
++        card.appendChild(h("p", { class: "online-copy", text: t("scoring_rules") }));
++        card.appendChild(h("table", { class: "online-ranking-table" }, [
++          h("thead", {}, [h("tr", {}, ["position", "driver", "points", "wins"].map(function (key) { return h("th", { scope: "col", text: t(key) }); }))]),
++          h("tbody", {}, [h("tr", {}, [h("td", { colspan: "4", class: "online-empty", text: t("rankings_empty") })])])
++        ]));
++      }
++      function showTab(id) {
++        current = id;
++        tabNames.forEach(function (name) { tabs[name].setAttribute("aria-selected", String(name === id)); });
++        pane.setAttribute("aria-labelledby", "online-tab-" + id);
++        GT4.ui.clear(pane);
++        if (id === "lobbies") lobbies(); else if (id === "ranked") ranked(); else rankings();
++      }
++      var nav = h("div", { class: "online-tabs", role: "tablist", "aria-label": t("sections") });
++      tabNames.forEach(function (id) {
++        tabs[id] = button(t(id), function () { showTab(id); });
++        tabs[id].id = "online-tab-" + id;
++        tabs[id].setAttribute("role", "tab"); tabs[id].setAttribute("aria-controls", "online-panel");
++        nav.appendChild(tabs[id]);
++      });
++      function back() { GT4.go("#/home"); }
++      var backButton = button("‹  " + GT4.t("common.back"), back);
++      backButton.classList.add("online-back");
++      var image = GT4.config && GT4.config.backgrounds && GT4.config.backgrounds[0];
++      var page = h("div", { class: "stage online" }, [
++        image ? h("img", { class: "online-scene", src: image, alt: "" }) : null,
++        h("main", { class: "online-main" }, [
++          h("div", { class: "online-topline" }, [backButton, h("img", { class: "online-logo", src: "assets/logo-gt4-white.png", alt: "Gran Turismo 4" })]),
++          h("header", { class: "online-heading" }, [h("div", {}, [h("p", { class: "online-eyebrow", text: "GT4 RECOMP TUNING" }), h("h1", { text: "Online" })]),
++            h("span", { class: "online-service" }, [h("span", { class: "online-status-dot" }), t("not_connected")])]),
++          h("p", { class: "online-preview-note", text: t("preview_notice") }), nav, pane
++        ])
++      ]);
++      container.appendChild(page); showTab("lobbies");
++      GT4.hooks.back = back;
++      GT4.hooks.tabs = function (delta) { var id = tabNames[(tabNames.indexOf(current) + delta + tabNames.length) % tabNames.length]; showTab(id); tabs[id].focus(); };
++      GT4.ui.setHints([{ key: "A", label: GT4.t("hint.select") }, { key: "B", label: GT4.t("common.back"), run: back },
++        { key: "LB / RB", label: t("sections"), run: function () { GT4.hooks.tabs(1); } }]);
++      return { destroy: function () { if (dialog) dialog.close(); } };
++    }
++  };
++})(window);
+diff --git a/launcher/crates/gt4l-tauri/ui/locales/en-US.json b/launcher/crates/gt4l-tauri/ui/locales/en-US.json
+index 08fa6800..d53cf2ee 100644
+--- a/launcher/crates/gt4l-tauri/ui/locales/en-US.json
++++ b/launcher/crates/gt4l-tauri/ui/locales/en-US.json
+@@ -963,5 +963,71 @@
+   "wheel.shifter.status.neutral": "Selected position: N",
+   "wheel.shifter.manual_clutch": "Manual clutch",
+   "wheel.shifter.manual_clutch_help": "Experimental for front- or rear-wheel drive and supported 4WD systems, including the Skyline R34, Celica GT-FOUR ST165 and Peugeot 205 Turbo 16. Press Clutch fully to change gear; release gradually to engage. Neutral disconnects drive.",
+-  "wheel.shifter.manual_clutch_map_first": "Enable H-pattern shifting and map Clutch to an analog axis first."
++  "wheel.shifter.manual_clutch_map_first": "Enable H-pattern shifting and map Clutch to an analog axis first.",
++  "online.play": "Play Online",
++  "online.previous_mode": "Previous play mode",
++  "online.next_mode": "Next play mode",
++  "online.play_mode": "Play mode",
++  "online.lobbies": "Lobbies",
++  "online.ranked": "Ranked",
++  "online.rankings": "Rankings",
++  "online.sections": "Online sections",
++  "online.not_connected": "Not connected",
++  "online.preview_notice": "Online preview. Prepare your lobby and car profile. Online racing is not available yet.",
++  "online.not_available": "Online racing is not available yet.",
++  "online.session_only": "Saved for this session only. Device storage is unavailable.",
++  "online.room_placeholder": "Your race night",
++  "online.room_name": "Room name",
++  "online.circuit": "Circuit",
++  "online.driver_limit": "Driver limit",
++  "online.laps": "Laps",
++  "online.privacy": "Privacy",
++  "online.privacy_invite": "Invite only",
++  "online.privacy_public": "Public",
++  "online.draft_notice": "Local draft only. No online room has been opened.",
++  "online.edit_lobby": "Edit draft",
++  "online.create_lobby": "Create lobby",
++  "online.save_draft": "Save draft",
++  "online.clear_draft": "Clear draft",
++  "online.draft_saved": "Lobby draft saved on this device.",
++  "online.room_invalid": "Enter a room name (1–48 characters). Rooms allow 2–6 drivers and 1–50 laps.",
++  "online.lobby_title": "Your next race starts here",
++  "online.lobby_text": "Choose your circuit, set the rules and prepare a room for your friends.",
++  "online.local_draft": "Local draft",
++  "online.personal_rooms": "Personal rooms",
++  "online.seats": "Capacity: {count} drivers",
++  "online.including_host": "Up to six drivers, including the host.",
++  "online.race_together": "Race together",
++  "online.six_drivers": "A grid of six",
++  "online.room_rules": "Public or invite only. Your circuit, your race length. Six drivers maximum.",
++  "online.explore_ranked": "Explore Ranked",
++  "online.open_lobby": "Open lobby",
++  "online.find_race": "Find race",
++  "online.circuit_beginner": "Beginner Course",
++  "online.circuit_tsukuba": "Tsukuba Circuit",
++  "online.circuit_trial_mountain": "Trial Mountain Circuit",
++  "online.circuit_grand_valley": "Grand Valley Speedway",
++  "online.ranked_title": "Find your racing class",
++  "online.ranked_text": "Start with your car type, power and weight to preview a field of similar-performance cars.",
++  "online.car_type": "Car type",
++  "online.type_road": "Road cars",
++  "online.type_race": "Race cars",
++  "online.type_rally": "Rally cars",
++  "online.power": "Power (hp)",
++  "online.weight": "Weight (kg)",
++  "online.preview_range": "Preview match range",
++  "online.your_field": "Your proposed field",
++  "online.target_power": "Target opponent power",
++  "online.target_ratio": "Target power-to-weight ratio",
++  "online.provisional_rules": "Provisional rules: same car type, ±15% power and ±10% power-to-weight.",
++  "online.ranked_invalid": "Enter whole-number power (1–2000 hp) and weight (100–5000 kg).",
++  "online.rankings_title": "Season standings",
++  "online.rankings_text": "Season points will come from ranked finishing positions, within each car class. Private lobbies will not award season points.",
++  "online.rankings_empty": "Rankings are not available yet.",
++  "online.position": "Position",
++  "online.driver": "Driver",
++  "online.scoring_title": "Proposed points per finish",
++  "online.scoring_rules": "Provisional scale. DNF / DSQ: 0 points. Ties: most wins, then most second places, and so on.",
++  "online.points": "Points",
++  "online.wins": "Wins"
+ }
+diff --git a/launcher/crates/gt4l-tauri/ui/locales/pt-BR.json b/launcher/crates/gt4l-tauri/ui/locales/pt-BR.json
+index 7f9f8d12..5181c438 100644
+--- a/launcher/crates/gt4l-tauri/ui/locales/pt-BR.json
++++ b/launcher/crates/gt4l-tauri/ui/locales/pt-BR.json
+@@ -963,5 +963,71 @@
+   "wheel.shifter.status.neutral": "Posição selecionada: N",
+   "wheel.shifter.manual_clutch": "Embreagem manual",
+   "wheel.shifter.manual_clutch_help": "Experimental para tração dianteira, traseira e sistemas 4WD compatíveis, incluindo o Skyline R34, o Celica GT-FOUR ST165 e o Peugeot 205 Turbo 16. Pise totalmente na Embreagem para trocar a marcha; solte aos poucos para acoplar. O ponto morto desacopla a transmissão.",
+-  "wheel.shifter.manual_clutch_map_first": "Ative o câmbio em H e mapeie a Embreagem para um eixo analógico primeiro."
++  "wheel.shifter.manual_clutch_map_first": "Ative o câmbio em H e mapeie a Embreagem para um eixo analógico primeiro.",
++  "online.play": "Jogar online",
++  "online.previous_mode": "Modo de jogo anterior",
++  "online.next_mode": "Próximo modo de jogo",
++  "online.play_mode": "Modo de jogo",
++  "online.lobbies": "Salas",
++  "online.ranked": "Ranqueado",
++  "online.rankings": "Classificação",
++  "online.sections": "Seções online",
++  "online.not_connected": "Sem conexão",
++  "online.preview_notice": "Prévia online. Prepare sua sala e o perfil do carro. As corridas online ainda não estão disponíveis.",
++  "online.not_available": "As corridas online ainda não estão disponíveis.",
++  "online.session_only": "Salvo apenas nesta sessão. O armazenamento local está indisponível.",
++  "online.room_placeholder": "Sua noite de corrida",
++  "online.room_name": "Nome da sala",
++  "online.circuit": "Circuito",
++  "online.driver_limit": "Limite de pilotos",
++  "online.laps": "Voltas",
++  "online.privacy": "Privacidade",
++  "online.privacy_invite": "Somente convidados",
++  "online.privacy_public": "Pública",
++  "online.draft_notice": "Apenas um rascunho local. Nenhuma sala online foi aberta.",
++  "online.edit_lobby": "Editar rascunho",
++  "online.create_lobby": "Criar sala",
++  "online.save_draft": "Salvar rascunho",
++  "online.clear_draft": "Limpar rascunho",
++  "online.draft_saved": "Rascunho da sala salvo neste dispositivo.",
++  "online.room_invalid": "Digite um nome de sala (1–48 caracteres). As salas aceitam 2–6 pilotos e 1–50 voltas.",
++  "online.lobby_title": "Sua próxima corrida começa aqui",
++  "online.lobby_text": "Escolha o circuito, defina as regras e prepare uma sala para seus amigos.",
++  "online.local_draft": "Rascunho local",
++  "online.personal_rooms": "Salas pessoais",
++  "online.seats": "Capacidade: {count} pilotos",
++  "online.including_host": "Até seis pilotos, incluindo o anfitrião.",
++  "online.race_together": "Corram juntos",
++  "online.six_drivers": "Um grid de seis",
++  "online.room_rules": "Pública ou somente convidados. Seu circuito, sua duração de corrida. No máximo seis pilotos.",
++  "online.explore_ranked": "Explorar ranqueado",
++  "online.open_lobby": "Abrir sala",
++  "online.find_race": "Buscar corrida",
++  "online.circuit_beginner": "Beginner Course",
++  "online.circuit_tsukuba": "Tsukuba Circuit",
++  "online.circuit_trial_mountain": "Trial Mountain Circuit",
++  "online.circuit_grand_valley": "Grand Valley Speedway",
++  "online.ranked_title": "Encontre sua classe de corrida",
++  "online.ranked_text": "Comece pelo tipo, potência e peso do carro para visualizar um grupo de desempenho semelhante.",
++  "online.car_type": "Tipo de carro",
++  "online.type_road": "Carros de rua",
++  "online.type_race": "Carros de corrida",
++  "online.type_rally": "Carros de rali",
++  "online.power": "Potência (hp)",
++  "online.weight": "Peso (kg)",
++  "online.preview_range": "Ver faixa de desempenho",
++  "online.your_field": "Seu grupo proposto",
++  "online.target_power": "Potência dos adversários",
++  "online.target_ratio": "Relação potência/peso dos adversários",
++  "online.provisional_rules": "Regras provisórias: mesmo tipo de carro, ±15% de potência e ±10% na relação potência/peso.",
++  "online.ranked_invalid": "Digite potência inteira (1–2000 hp) e peso inteiro (100–5000 kg).",
++  "online.rankings_title": "Classificação da temporada",
++  "online.rankings_text": "Os pontos da temporada virão das posições finais no ranqueado, separados por classe de carro. Salas privadas não darão pontos de temporada.",
++  "online.rankings_empty": "A classificação ainda não está disponível.",
++  "online.position": "Posição",
++  "online.driver": "Piloto",
++  "online.scoring_title": "Pontos propostos por posição",
++  "online.scoring_rules": "Escala provisória. Abandono / desclassificação: 0 pontos. Empates: mais vitórias, depois mais segundos lugares, e assim por diante.",
++  "online.points": "Pontos",
++  "online.wins": "Vitórias"
+ }

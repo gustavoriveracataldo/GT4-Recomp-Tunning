@@ -308,3 +308,18 @@ No cambia el formato de partida ni añade inserciones AOT.
   cada uno en V1, V3, V4, V5 y V6, conservando marcha, embrague, escritor, fricción, RPM y HUD con ajustes apagados.
 - El usuario confirmó «Funciona todo bien» tras las pruebas solicitadas de B-12 y su repetición nueva.
   Esto no certifica las familias 4WD restantes.
+
+### Primera interfaz online del launcher
+
+El parche 0014 cambia únicamente interfaz, recursos y notas del launcher; las fuentes del juego y del generador AOT
+son idénticas al candidato Peugeot aceptado. No se recompila ni se sustituye su programa de juego.
+
+- WebKit: 72 comprobaciones por idioma en en-US y pt-BR, con capturas de portada, salas, Ranked, Rankings y diálogo
+  de sala a 1280×720 y 960×600. Comprueban cambio de modo, retorno, persistencia, límite de seis, perfiles y puntos
+  provisionales, almacenamiento fallido/recuperado, texto editable y ausencia de arranque offline desde Online.
+- Regresión de portada: 51/51 comprobaciones en inglés y 58/58 en portugués; conserva selección de versión,
+  instalación, noticias, créditos y navegación. Los modelos JS existentes conservan 277 comprobaciones por idioma.
+- Las 1.031 claves de idioma y sus marcadores coinciden. Pasaron los seis contratos Rust de comandos, eventos y permisos,
+  las 29 pruebas Python de la receta y la compilación Release del launcher.
+- Los catorce parches fijados se aplican en limpio y reproducen el árbol comprobado. Las acciones de publicar sala
+  y buscar carrera permanecen desactivadas: las pruebas no demuestran conectividad ni carreras entre equipos.
