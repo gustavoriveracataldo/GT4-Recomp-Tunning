@@ -106,3 +106,8 @@ motor y residual motor/transmisión. La igualdad numérica fue exacta; algunas r
 La prueba incluyó cargas asimétricas, reversa, par negativo, límites de bloqueo, marcadores de parada por rueda,
 atenuación y distintos pasos temporales. No demuestra por sí sola la conducción de todos los coches o configuraciones.
 Las pruebas del módulo comprueban también límites de par/pedal, versiones anteriores, capacidad V3 y reproducción V4.
+
+La prueba física posterior en Bazzite con Logitech G29 y Skyline GT-R R34 en Arcade Single Race/MT fue aceptada
+por el usuario: cambios H, embrague progresivo y respuesta del acelerador funcionan correctamente. Una repetición
+nueva conserva trayectoria y marchas. Esta aceptación corresponde a la configuración medida del R34; otras variantes
+4WD o modificaciones del diferencial central siguen fuera del alcance certificado.
