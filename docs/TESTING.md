@@ -287,4 +287,5 @@ media y diferencia de ambos ejes. No se añaden inserciones AOT ni cambia el for
 - El codec original conservó 9.002 comprobaciones sobre 1.498 cuadros, incluidos los 256 valores del pedal
   de V2 a V5. Los recorridos completos de módulo y codec pasaron 397 cuadros cada uno en V1, V3, V4 y V5,
   conservando marcha, pedal, escritor, par de fricción, RPM y HUD con las opciones apagadas al reproducir.
-- La conducción física de B-11 y su repetición nueva permanecen pendientes.
+- El usuario confirmó «Funciono todo» tras las pruebas solicitadas de B-11 y su repetición nueva.
+  Después informó otro coche sin cambios en B-12; su transmisión sigue pendiente de identificar.

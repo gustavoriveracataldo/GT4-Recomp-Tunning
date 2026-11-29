@@ -131,4 +131,6 @@ El predictor añadido se comparó con las funciones originales de fuerza y veloc
 41.630 casos privados, con 374.670 comprobaciones sin fallos. Velocidades y pares de ambos ejes, motor
 y velocidad acoplada coincidieron bit a bit. Incluyó reversa, cargas asimétricas, ganancia cero, pasos
 variables y los límites de parada y de amortiguación de la diferencia. Los modelos FR/FF y R34 anteriores
-permanecen intactos. La prueba física de B-11 y una repetición nueva siguen pendientes.
+permanecen intactos. El usuario confirmó «Funciono todo» después de las pruebas solicitadas de conducción
+y repetición en B-11. Esa aceptación cubre el Celica medido; no certifica todas las transmisiones 4WD.
+Después informó un rechazo con otro coche en B-12, cuya variante todavía no se ha identificado.
