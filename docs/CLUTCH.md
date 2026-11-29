@@ -43,6 +43,11 @@ El parche 0011 añade el sistema 4WD de tipo interno 5 medido en el Skyline GT-R
 acoplamiento central dependiente de velocidades, variante interna 0 y límite central 0. Comprueba además ambos
 ejes activos, inercias válidas y la geometría original. Otras disposiciones 4WD o preparaciones con un diferencial
 central distinto conservan el control original; este soporte no certifica todos los coches 4WD.
+El parche 0012 añade el tipo interno 3 medido en el Celica GT-FOUR ST165 de la licencia B-11.
+Su transmisión acopla el motor a la media de ambos ejes e integra por separado la diferencia entre ellos;
+conserva los límites originales de parada y amortiguación. Usa el coeficiente de inercia diferencial nativo,
+no una aproximación del sistema del R34. Requiere modelo y configuración de ruedas 0, variante 0,
+ambos ejes activos y parámetros finitos válidos.
 El parche 0010 identifica también las entradas de Arcade Time Trial y licencias, además de GT Mode y Arcade Single Race.
 
 El predictor 4WD considera velocidades, cargas e inercias de ambos ejes, la reducción del acoplamiento al girar,
@@ -79,6 +84,9 @@ Las carreras FR/FF nuevas conservan el formato versión 3. El soporte 4WD del pa
 que requiere `manual-clutch-awd-v1` y `manual-clutch-replay-v4`. Las versiones 2 y 3 grabadas antes con un coche 4WD
 continúan sin intervenir: aunque contenían datos de pedal, aquel runtime rechazaba su física. Aplicarles ahora el
 modelo nuevo cambiaría la conducción de esas repeticiones. La versión 4 tampoco activa física nueva en coches FR/FF.
+El tipo 3 del Celica usa versión 5, con `manual-clutch-center-v1` y `manual-clutch-replay-v5`.
+Solo se permiten FR/FF con V2/V3, tipo 5 con V4 y tipo 3 con V5. Los paquetes anteriores del Celica
+permanecen inactivos: aquel ejecutable no aplicó sus órdenes manuales y activarlas alteraría la repetición.
 
 Una carrera nueva FR/FF con embrague manual necesita un runtime compatible con `manual-clutch-replay-v3` para reproducir ese comportamiento.
 No se cambia el contenedor nativo de la repetición ni el formato de la tarjeta. Un runtime anterior puede abrir el archivo,
@@ -111,3 +119,18 @@ La prueba física posterior en Bazzite con Logitech G29 y Skyline GT-R R34 en Ar
 por el usuario: cambios H, embrague progresivo y respuesta del acelerador funcionan correctamente. Una repetición
 nueva conserva trayectoria y marchas. Esta aceptación corresponde a la configuración medida del R34; otras variantes
 4WD o modificaciones del diferencial central siguen fuera del alcance certificado.
+
+
+## Corrección del Celica en B-11
+
+La medición de B-11 identificó el Celica ST165 como tipo interno 3. El registro mostraba
+`manual-clutch-drivetrain-unavailable`: la licencia entregaba control MT al jugador, pero el mod todavía
+rechazaba su transmisión. Al estar activado Manual clutch, ese rechazo impedía también el cambio H.
+
+El predictor añadido se comparó con las funciones originales de fuerza y velocidad de transmisión en
+41.630 casos privados, con 374.670 comprobaciones sin fallos. Velocidades y pares de ambos ejes, motor
+y velocidad acoplada coincidieron bit a bit. Incluyó reversa, cargas asimétricas, ganancia cero, pasos
+variables y los límites de parada y de amortiguación de la diferencia. Los modelos FR/FF y R34 anteriores
+permanecen intactos. El usuario confirmó «Funciono todo» después de las pruebas solicitadas de conducción
+y repetición en B-11. Esa aceptación cubre el Celica medido; no certifica todas las transmisiones 4WD.
+Después informó un rechazo con otro coche en B-12, cuya variante todavía no se ha identificado.

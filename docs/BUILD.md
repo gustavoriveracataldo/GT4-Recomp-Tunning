@@ -9,6 +9,8 @@ La receta también deriva ocho inserciones AOT en seis unidades para el cambio e
 el embrague manual y su indicador de marcha, manteniendo intacto el inventario original de unidades. Los parches cuarto a séptimo de
 `sources.lock.json` contienen esos mods. Sus límites se describen en [H_SHIFTER](H_SHIFTER.md) y [CLUTCH](CLUTCH.md);
 están incluidos en el release 1.3.0-T0.2 y se activan de forma opcional en Wheel.
+Los parches posteriores 0010–0012 amplían las entradas de licencias/Arcade y el embrague 4WD del R34 y Celica ST165.
+Están en las ramas de desarrollo; el AppImage público T0.2 anterior no los incorpora.
 
 ## Fuentes fijadas
 

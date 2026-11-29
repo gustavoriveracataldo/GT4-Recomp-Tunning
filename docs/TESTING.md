@@ -269,3 +269,23 @@ un tiempo universal de sincronización para todos los coches o cambios.
   como en V3 y transiciones entre versiones. El flujo comprimido de esa secuencia ocupó 5.388 bytes.
   Los recorridos de módulo real y codec mantuvieron 397 cuadros por modo con ajustes live apagados: V1 ocupó 152 bytes
   y V3 1.239 bytes, con coincidencia de marcha, embrague, escritor, fricción, RPM e indicador HUD.
+
+
+### Celica ST165, licencia B-11: tipo 4WD 3
+
+El registro y la RAM de la sesión del usuario confirmaron MT, control disponible y rechazo del drivetrain.
+El Celica usa tipo 3, diferente del tipo 5 del R34. El nuevo predictor conserva la integración nativa de
+media y diferencia de ambos ejes. No se añaden inserciones AOT ni cambia el formato de partida.
+
+- Comparación privada con las funciones originales: 41.630 casos y 374.670 comprobaciones sin fallos;
+  velocidades y pares de ejes, motor y velocidad acoplada idénticos bit a bit. Incluye 11.880 proyecciones
+  de parada de la media y 4.860 cortes de cruce de la diferencia.
+- Pasaron `native_hshifter` (675.811 comprobaciones) y `native_wheel`. La matriz comprueba pedal, límites
+  de deslizamiento, reversa, estado inválido, licencia y reproducción con ajustes desactivados.
+- La allowlist conserva FR/FF V2/V3 y R34 V4; el tipo 3 requiere V5. Las versiones anteriores del Celica
+  siguen sin intervenir, pues el ejecutable anterior había rechazado sus órdenes.
+- El codec original conservó 9.002 comprobaciones sobre 1.498 cuadros, incluidos los 256 valores del pedal
+  de V2 a V5. Los recorridos completos de módulo y codec pasaron 397 cuadros cada uno en V1, V3, V4 y V5,
+  conservando marcha, pedal, escritor, par de fricción, RPM y HUD con las opciones apagadas al reproducir.
+- El usuario confirmó «Funciono todo» tras las pruebas solicitadas de B-11 y su repetición nueva.
+  Después informó otro coche sin cambios en B-12; su transmisión sigue pendiente de identificar.
